@@ -22,7 +22,9 @@ from pathlib import Path
 import discord
 
 from .audit import AuditWatcher
+from . import people
 from .call import CallManager
+from .people import has_people
 from .sounds import Sounds
 
 log = logging.getLogger("ben.drags")
@@ -51,7 +53,7 @@ class Banished:
 
 
 def has_company(channel) -> bool:
-    return any(not m.bot for m in channel.members)
+    return has_people(channel)
 
 
 class Drags:
@@ -214,8 +216,8 @@ class Drags:
             return
         # Not in voice right now? Then he gets sent off as soon as he joins Ben.
         banished = Banished(dest.id, SEND_BACKS, time.monotonic() + BANISH_MEMORY)
-        member = guild.get_member(mover_id)
-        if member is None or member.voice is None or member.voice.channel is None:
+        member = await people.member(guild, mover_id) if people.voice_channel_of(guild, mover_id) else None
+        if member is None:
             banished.send_backs += 1
         else:
             await self._send_off(member, dest)

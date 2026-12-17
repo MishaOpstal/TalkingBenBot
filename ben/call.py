@@ -12,6 +12,7 @@ from pathlib import Path
 import discord
 
 from . import playback
+from .people import has_people
 from .guild_settings import SettingsStore
 from .listener import BenListener, Conversation
 from .sounds import Sounds
@@ -35,8 +36,6 @@ EMPTY_HANGUP_SECONDS = 120.0
 STUCK_SECONDS = 12.0
 
 
-def has_people(channel) -> bool:
-    return channel is not None and any(not m.bot for m in channel.members)
 
 
 class Call:

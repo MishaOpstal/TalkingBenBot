@@ -43,6 +43,18 @@ async def become_speaker(guild: discord.Guild) -> bool:
     return False
 
 
+def _stop_reconnecting(vc: discord.VoiceClient) -> None:
+    """py-cord's disconnect() leaves its own reconnect loop running. If that loop was retrying
+    (after a dropped connection), it would later drag Ben back into the channel on a
+    connection nobody uses anymore. Stop it first."""
+    connection = getattr(vc, "_connection", None)
+    for name in ("_runner", "_connector"):
+        task = getattr(connection, name, None)
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+            setattr(connection, name, None)
+
+
 async def disconnect(vc: discord.VoiceClient) -> None:
     """Leave voice without stalling.
 
@@ -53,6 +65,7 @@ async def disconnect(vc: discord.VoiceClient) -> None:
     """
     me = vc.guild.me
     in_voice = me is not None and me.voice is not None and me.voice.channel is not None
+    _stop_reconnecting(vc)
     try:
         if in_voice:
             await asyncio.wait_for(vc.disconnect(force=True), timeout=3)
