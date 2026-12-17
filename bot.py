@@ -35,18 +35,6 @@ INVITE_PERMISSIONS = discord.Permissions(
 )
 
 
-def patch_pycord() -> None:
-    # py-cord bug (issue #3388): the UDP keep-alive sleeps 5000 s instead of 5 s,
-    # so Discord stops sending audio after a few minutes.
-    try:
-        from discord.voice.receive.reader import UDPKeepAlive
-
-        if UDPKeepAlive.delay > 60:
-            UDPKeepAlive.delay = 5
-    except ImportError:
-        pass
-
-
 def load_opus() -> None:
     # py-cord's own loader: the bundled DLL on Windows, the system libopus elsewhere
     if discord.opus.is_loaded() or discord.opus._load_default():
@@ -83,7 +71,6 @@ def main() -> int:
         log.error("%s", exc)
         return 1
 
-    patch_pycord()
     sounds = Sounds(config.sounds_dir)
     for problem in sounds.check():
         log.warning("Sounds: %s", problem)

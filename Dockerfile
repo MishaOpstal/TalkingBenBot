@@ -1,4 +1,4 @@
-FROM python:3.13-slim AS build
+FROM python:3.14-slim AS build
 # git is only needed to install py-cord from GitHub (see requirements.txt)
 RUN apt-get update && apt-get install -y --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/*
@@ -6,7 +6,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 
-FROM python:3.13-slim
+FROM python:3.14-slim
 LABEL authors="Misha Opstal"
 
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libopus0 \

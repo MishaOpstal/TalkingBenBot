@@ -65,7 +65,7 @@ The chat text for a sound is its file name (`hohoho.mp3` shows "Hohoho"). Want d
 
 ## How it works
 
-- **Voice receive**: Discord made every call end-to-end encrypted (DAVE) in March 2026. py-cord 2.8.1 can send audio in those calls but not receive it, so `requirements.txt` pins py-cord to the pull request that fixes receiving (#3159). Swap back to a normal release when one includes it.
+- **Voice receive**: Discord made every call end-to-end encrypted (DAVE) in March 2026. py-cord 2.8.1 can send audio in those calls but not receive it. The fix (#3159) and a keep-alive fix (#3436) are merged but not released, so `requirements.txt` pins the py-cord master commit with both. Swap back to `py-cord[voice]>=2.9` once it's out.
 - **Hearing "Ben"**: [Vosk](https://alphacephei.com/vosk/) small model with a tiny grammar: "ben", a few greetings, ~40 common short words (ik, je, dan, the, you...) and "unknown". It only has to decide "Ben or not" instead of transcribing everything, which is far more accurate and light. Everyone gets their own recognizer (the old version fed everybody's audio into one, which garbled it).
 - **Tested** on ~650 synthetic clips with Dutch accents pushed through Opus like Discord does: the default (`nl`, `normal`) hears 89% of "Ben"s with about 6% false alarms. The old setup heard 62% with 16% false alarms.
 - **Memory**: about 200-250 MB in total. The old setup most likely used the big English model (1.8 GB download, gigabytes in RAM), which explains the 2 GB.
