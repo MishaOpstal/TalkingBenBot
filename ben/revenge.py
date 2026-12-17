@@ -71,8 +71,9 @@ class Revenge:
                 if guild.me.voice is not None and guild.me.voice.channel is not None:
                     log.info("Ben's voice connection in %s dropped and came back by itself", guild.name)
                     return
-            if call is not None and self.calls.calls.get(guild.id) is call:
-                await self.calls.end(guild.id, play_sound=False)
+            if call is None or self.calls.calls.get(guild.id) is not call:
+                return  # a new call started meanwhile (/call, or Ben walking back after a drag)
+            await self.calls.end(guild.id, play_sound=False)
             await self._come_back(guild, channel)
         except Exception:
             log.exception("Ben couldn't come back to %s", guild.name)

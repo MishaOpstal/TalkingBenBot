@@ -21,7 +21,6 @@ from pathlib import Path
 
 import discord
 
-from . import playback
 from .audit import AuditWatcher
 from .call import CallManager
 from .sounds import Sounds
@@ -61,7 +60,6 @@ class Drags:
         self.sounds = sounds
         self.audit = audit_log
         self._pending: dict[int, Drag] = {}
-        self._own_move: dict[int, int] = {}  # guild id -> channel Ben is moving himself to
         self._strikes: dict[tuple[int, int], tuple[int, float]] = {}  # (guild, user) -> (count, last drag)
         self._banished: dict[tuple[int, int], Banished] = {}
         self._teased: set[tuple[int, int]] = set()  # (guild, user) whose next answer is "nananana"
@@ -89,9 +87,8 @@ class Drags:
 
     # ───────── voice events ─────────
     def ben_moved(self, guild: discord.Guild, before, after) -> None:
-        """Ben's channel changed while he stayed connected."""
-        if self._own_move.pop(guild.id, None) == after.id:
-            return  # he walked there himself
+        """Someone moved Ben to another channel. (Ben never moves himself: he walks back
+        by leaving and joining, which doesn't count as a move.)"""
         self.audit.something_happened(guild)
         previous = self._pending.pop(guild.id, None)
         home = before
@@ -117,7 +114,19 @@ class Drags:
             self._came_back(guild, member)
 
     # ───────── being dragged ─────────
+    @staticmethod
+    async def _where_is_ben(guild: discord.Guild, wait: float = 5.0):
+        """Ben's voice channel according to Discord. Right after a drag py-cord may be
+        rejoining for a moment, so give it a few seconds."""
+        for _ in range(int(wait / 0.25)):
+            voice = guild.me.voice
+            if voice is not None and voice.channel is not None:
+                return voice.channel
+            await asyncio.sleep(0.25)
+        return None
+
     async def _judge(self, guild: discord.Guild, drag: Drag) -> None:
+        call = self.calls.calls.get(guild.id)
         dest_id = drag.dest.id
         mover = self._spawn(
             self.audit.who(guild, discord.AuditLogAction.member_move,
@@ -130,12 +139,21 @@ class Drags:
                     await asyncio.wait_for(drag.company.wait(), COMPANY_WAIT)
                 except asyncio.TimeoutError:
                     pass
-            call = await self._connected_call(guild.id)
-            if call is None:
+            if call is None or self.calls.calls.get(guild.id) is not call:
+                log.info("Dragged in %s, but the call ended meanwhile", guild.name)
                 return
-            if has_company(call.vc.channel):
-                log.info("Dragged to %s in %s, and there's company", drag.dest.name, guild.name)
-                await call.say(self.sounds.find("uhh"))
+            here = await self._where_is_ben(guild)
+            if here is None:
+                log.info("Dragged in %s, then dropped out of voice; leaving that to revenge.py", guild.name)
+                return
+            if here.id == drag.home.id:
+                log.info("Dragged in %s, but he's back home already", guild.name)
+                return
+            if has_company(here):
+                log.info("Dragged to %s in %s, and there's company", here.name, guild.name)
+                live = await self._connected_call(guild.id)
+                if live is not None:
+                    await live.say(self.sounds.find("uhh"))
                 return
             await self._go_home(guild, call, drag, await mover)
         except asyncio.CancelledError:
@@ -166,7 +184,7 @@ class Drags:
         self._strikes[guild_id, user_id] = (count, now)
         return count
 
-    async def _go_home(self, guild: discord.Guild, call, drag: Drag, mover_id: int | None) -> None:
+    async def _go_home(self, guild: discord.Guild, old_call, drag: Drag, mover_id: int | None) -> None:
         strikes = self._strike(guild.id, mover_id) if mover_id else 0
         log.info("Dragged to an empty channel in %s by %s (strike %d), going back", guild.name, mover_id, strikes)
 
@@ -176,13 +194,12 @@ class Drags:
             await self.calls.end(guild.id, play_sound=False)  # nowhere (or nobody) to go back to
             return
 
-        self._own_move[guild.id] = home.id
-        await call.vc.move_to(home)
-        if isinstance(home, discord.StageChannel):
-            await playback.become_speaker(guild)
-        call = await self._connected_call(guild.id)  # py-cord may reconnect after the move
-        if call is None:
-            return
+        # Walk back by hanging up here and joining there: a fresh connection, like /call.
+        # (Moving the existing connection makes py-cord reconnect in ways that can lose him.)
+        async with self.calls.lock(guild.id):
+            if self.calls.calls.get(guild.id) is not old_call:
+                return  # someone /call'ed or hung up on him meanwhile
+            call = await self.calls.start(home, ring=False)
 
         if strikes < STRIKES_TO_BANISH:
             await call.say(self.sounds.find("hmm"))

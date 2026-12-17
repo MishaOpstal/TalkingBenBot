@@ -63,6 +63,8 @@ def main() -> int:
         datefmt="%H:%M:%S",
     )
     logging.getLogger("discord").setLevel(max(logging.WARNING, logging.getLevelName(config.log_level)))
+    # py-cord's voice connection logs (reconnects, moves) help explain odd voice behaviour
+    logging.getLogger("discord.voice").setLevel(config.log_level)
 
     try:
         load_opus()
