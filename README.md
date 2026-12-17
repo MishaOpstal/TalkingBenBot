@@ -49,6 +49,8 @@ In text chat Ben answers when you @mention him, reply to one of his messages, or
 
 Ben hangs up by himself when everyone leaves, and picks the call back up by himself after a restart.
 
+**Don't kick Ben out of a call.** If someone disconnects him, he calls right back (ring, pick up), says "No" instead of "Ben" and kicks them out of the call. Already gone, or fled while he said no? Then it's "Argh". He finds out who did it from the audit log, so he needs **View Audit Log** (without it he still comes back, but just goes "Argh"), and **Move Members** to kick. After 3 comebacks within 5 minutes he gives up and stays out.
+
 ### Ben doesn't hear you, or hears things that aren't there
 
 `/settings strictness`:
@@ -73,7 +75,7 @@ Want to check how well he understands *your* voice? Record yourself a few times 
 
 ## Sounds
 
-`assets/sounds/`: `telephone/call/` plays in name order on `/call`, one random `telephone/hang_up/` file on hang up, `answers/yes.mp3` + `answers/no.mp3`, and anything in `yapping/`. Drop in more yapping files whenever; with Docker the folder is mounted, so a restart is enough.
+`assets/sounds/`: `telephone/call/` plays in name order on `/call` (the last file is Ben's greeting, skipped when he comes back after being kicked), one random `telephone/hang_up/` file on hang up, `answers/yes.mp3` + `answers/no.mp3`, and anything in `yapping/`. Drop in more yapping files whenever; with Docker the folder is mounted, so a restart is enough.
 
 The chat text for a sound is its file name (`hohoho.mp3` shows "Hohoho"). Want different text? Put it in square brackets: `sleeping [Zzz...].mp3`.
 

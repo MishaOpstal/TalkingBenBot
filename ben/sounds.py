@@ -1,7 +1,9 @@
 """Finding and picking Ben's sound files.
 
 assets/sounds/
-  telephone/call/      played in name order when Ben joins (1_..., 2_..., 3_...)
+  telephone/call/      played in name order when Ben joins (1_..., 2_..., 3_...). The last
+                       one is Ben's greeting; when he comes back after being kicked out of
+                       a call he plays the others and says something grumpier instead.
   telephone/hang_up/   one random file when Ben leaves
   answers/yes.mp3      "Yes"
   answers/no.mp3       "No"
@@ -46,15 +48,27 @@ class Sounds:
             return []
         return sorted(p for p in folder.iterdir() if p.suffix.lower() in AUDIO_EXTENSIONS)
 
-    def _answer(self, name: str) -> Path | None:
+    def _named(self, folder: Path, name: str) -> Path | None:
         # "yes.mp3" or "yes [Yes!].mp3"
-        for path in self._list(self.answers_dir):
+        for path in self._list(folder):
             if re.sub(r"\s*\[.*?\]", "", path.stem).lower() == name:
                 return path
         return None
 
+    def _answer(self, name: str) -> Path | None:
+        return self._named(self.answers_dir, name)
+
+    def find(self, name: str) -> Path | None:
+        """A sound by file name, answers first, then yapping: find("argh")."""
+        return self._answer(name) or self._named(self.yapping_dir, name)
+
     def call_sequence(self) -> list[Path]:
         return self._list(self.call_dir)
+
+    def ring_only(self) -> list[Path]:
+        """The call sounds without Ben's greeting at the end (ring + pick up)."""
+        sounds = self.call_sequence()
+        return sounds[:-1] if len(sounds) > 1 else sounds
 
     def hang_up(self) -> Path | None:
         files = self._list(self.hang_up_dir)

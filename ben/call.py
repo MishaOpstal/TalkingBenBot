@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import discord
@@ -44,10 +46,8 @@ class Call:
     # ───────── lifecycle ─────────
     async def start(self, *, ring: bool = True) -> None:
         if ring:
-            async with self._talk_lock:
-                self.conversation.busy = True
+            async with self.talking():
                 await playback.play_sequence(self.vc, self.sounds.call_sequence())
-                self.conversation.ben_done_talking()
         self.start_listening()
         self._watchdog = asyncio.create_task(self._watch(), name=f"ben-watchdog-{self.guild_id}")
 
@@ -117,16 +117,23 @@ class Call:
             self.conversation.ben_done_talking()
         return picked
 
-    async def say(self, path: Path | None) -> None:
-        """Ben plays one sound; nobody can call his name while he talks."""
-        if self.ended or path is None:
-            return
+    @asynccontextmanager
+    async def talking(self) -> AsyncIterator[None]:
+        """Everything played inside this block is one turn of Ben talking: nobody can call
+        his name meanwhile, and other sounds wait until he's done."""
         async with self._talk_lock:
             self.conversation.busy = True
             try:
-                await playback.play(self.vc, path)
+                yield
             finally:
                 self.conversation.ben_done_talking()
+
+    async def say(self, path: Path | None) -> None:
+        """Ben plays one sound."""
+        if self.ended or path is None:
+            return
+        async with self.talking():
+            await playback.play(self.vc, path)
 
 
 class CallManager:

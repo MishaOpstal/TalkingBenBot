@@ -15,6 +15,7 @@ from ben.config import ConfigError, load_config
 from ben.guild_settings import SettingsStore
 from ben.invite import server_invite_url, user_install_url
 from ben.playback import become_speaker
+from ben.revenge import Revenge
 from ben.sounds import Sounds
 from ben.speech import SpeechModel, resolve_model_path
 
@@ -74,6 +75,7 @@ def main() -> int:
 
     store = SettingsStore(config.data_dir)
     calls = CallManager(speech, store, sounds)
+    revenge = Revenge(calls, sounds)
 
     intents = discord.Intents.default()  # guilds, voice states, messages; no privileged intents needed
     # READ_CHAT=true: also answer any message saying "Ben". Needs "Message Content Intent"
@@ -136,8 +138,13 @@ def main() -> int:
         call = calls.get(guild.id)
 
         if member.id == bot.user.id:
+            if before.channel is None and after.channel is not None:
+                revenge.remember_soon(guild)  # who kicked whom so far, to compare with later
             if after.channel is None and guild.id in calls.calls:
-                # Ben got disconnected (kicked / channel deleted)
+                # Ben got disconnected while he didn't hang up himself: kicked, or the channel
+                # was deleted. If someone kicked him, he comes back for them.
+                if before.channel is not None:
+                    revenge.kicked(guild, before.channel)  # first reads the audit log, then calls back
                 await calls.end(guild.id, play_sound=False)
             elif (
                 isinstance(after.channel, discord.StageChannel)
@@ -148,6 +155,9 @@ def main() -> int:
                 await asyncio.sleep(0.3)
                 await become_speaker(guild)
             return
+
+        if call and call.vc.channel and before.channel == call.vc.channel != after.channel:
+            revenge.remember_soon(guild)  # someone left Ben's call, maybe kicked: not Ben's business
 
         # Leave when nobody (human) is left in Ben's channel
         if call and call.vc.channel and not any(not m.bot for m in call.vc.channel.members):
