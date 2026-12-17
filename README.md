@@ -47,7 +47,7 @@ When Ben can't do something because a permission is missing, he tells whoever tr
 
 In text chat Ben answers when you @mention him, reply to one of his messages, or DM him. With `READ_CHAT=true` he also answers messages that talk to him without a ping ("ben denk jij dat...", "dat vindt ben ook toch ben?"), while "ik ben moe" or "ben je thuis?" leave him alone. A set of Dutch grammar rules decides that in a few microseconds (`ben/ben_grammar.py`).
 
-Ben hangs up by himself when everyone leaves, and picks the call back up by himself after a restart.
+Ben hangs up by himself once nobody has been in his channel for 2 minutes (anyone joining in time keeps him there), and picks the call back up by himself after a restart.
 
 **Don't kick Ben out of a call.** If someone disconnects him, he calls right back (ring, pick up), says "No" instead of "Ben" and kicks them out of the call. Already gone, or fled while he said no? Then it's "Argh". He finds out who did it from the audit log, so he needs **View Audit Log** (without it he still comes back, but just goes "Argh"), and **Move Members** to kick. After 3 comebacks within 5 minutes he gives up and stays out. If he just lost the connection (nobody kicked him), he quietly rejoins instead.
 
@@ -84,6 +84,7 @@ The chat text for a sound is its file name (`hohoho.mp3` shows "Hohoho"). Want d
 ## How it works
 
 - **Voice receive**: Discord made every call end-to-end encrypted (DAVE) in March 2026. py-cord 2.8.1 can send audio in those calls but not receive it. The fix (#3159) and a keep-alive fix (#3436) are merged but not released, so `requirements.txt` pins the py-cord master commit with both. Swap back to `py-cord[voice]>=2.9` once it's out.
+- **Not talking over joiners**: after anyone joins Ben's channel (Ben included), he waits a second before he says anything. Their client still has to connect and get the call's encryption keys, and anything said before that gets cut off for them.
 - **Hearing "Ben"**: [Vosk](https://alphacephei.com/vosk/) small model with a tiny grammar: "ben", a few greetings, ~40 common short words (ik, je, dan, the, you...) and "unknown". It only has to decide "Ben or not" instead of transcribing everything, which is far more accurate and light. Everyone gets their own recognizer (the old version fed everybody's audio into one, which garbled it).
 - **Tested** on ~650 synthetic clips with Dutch accents pushed through Opus like Discord does: the default (`nl`, `normal`) hears 89% of "Ben"s with about 6% false alarms. The old setup heard 62% with 16% false alarms.
 - **Memory**: about 200-250 MB in total. The old setup most likely used the big English model (1.8 GB download, gigabytes in RAM), which explains the 2 GB.

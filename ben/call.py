@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +24,16 @@ log = logging.getLogger("ben.call")
 SpecialAnswer = Callable[[int | None, int], "tuple[str, Path] | None"]
 
 WATCHDOG_SECONDS = 3.0
+# Someone who just joined can't hear Ben yet: their client still has to connect to the voice
+# server and get the call's new encryption keys, so anything he says right away gets cut off.
+# Ben waits this long after anyone (him included) joins before he says anything.
+JOIN_SETTLE_SECONDS = 1.0
+# Ben hangs up after his channel has had nobody (human) in it for this long.
+EMPTY_HANGUP_SECONDS = 120.0
+
+
+def has_people(channel) -> bool:
+    return channel is not None and any(not m.bot for m in channel.members)
 
 
 class Call:
@@ -47,7 +58,17 @@ class Call:
         self._secret_key: bytes | None = None
         self._watchdog: asyncio.Task | None = None
         self._talk_lock = asyncio.Lock()
+        self._quiet_until = time.monotonic() + JOIN_SETTLE_SECONDS  # Ben himself just joined
         self.ended = False
+
+    def someone_joined(self) -> None:
+        """Someone (or Ben, after being moved) just joined Ben's channel: give them a second."""
+        self._quiet_until = max(self._quiet_until, time.monotonic() + JOIN_SETTLE_SECONDS)
+
+    def current_channel(self):
+        """The channel Ben is in according to Discord, or else according to py-cord."""
+        me = self.vc.guild.me
+        return (me.voice.channel if me is not None and me.voice is not None else None) or self.vc.channel
 
     # ───────── lifecycle ─────────
     async def start(self, *, ring: bool = True) -> None:
@@ -134,6 +155,9 @@ class Call:
         async with self._talk_lock:
             self.conversation.busy = True
             try:
+                wait = self._quiet_until - time.monotonic()
+                if wait > 0:  # someone just joined, let them connect first
+                    await asyncio.sleep(wait)
                 yield
             finally:
                 self.conversation.ben_done_talking()
@@ -155,6 +179,7 @@ class CallManager:
         self.sounds = sounds
         self.calls: dict[int, Call] = {}
         self._locks: dict[int, asyncio.Lock] = {}
+        self._empty_timers: dict[int, asyncio.Task] = {}
         # Lets someone get a different answer than usual (see drags.py)
         self.special_answer: SpecialAnswer = lambda guild_id, user_id: None
 
@@ -190,10 +215,36 @@ class CallManager:
 
         call = self.calls[guild.id] = Call(vc, self.speech, self.settings, self.sounds,
                                            lambda gid, uid: self.special_answer(gid, uid))
+        self.watch_empty(guild.id)
         await call.start(ring=ring)
         return call
 
+    # ───────── hanging up when nobody's there ─────────
+    def watch_empty(self, guild_id: int) -> None:
+        """Call this whenever people come or go: starts the hang-up countdown when Ben's
+        channel is empty, and stops it when someone's there."""
+        call = self.calls.get(guild_id)
+        timer = self._empty_timers.get(guild_id)
+        if call is None or has_people(call.current_channel()):
+            if timer is not None:
+                timer.cancel()
+                del self._empty_timers[guild_id]
+            return
+        if timer is None or timer.done():
+            self._empty_timers[guild_id] = asyncio.create_task(
+                self._hang_up_when_still_empty(guild_id, call), name=f"ben-empty-{guild_id}")
+
+    async def _hang_up_when_still_empty(self, guild_id: int, call: Call) -> None:
+        await asyncio.sleep(EMPTY_HANGUP_SECONDS)
+        if self.calls.get(guild_id) is not call or has_people(call.current_channel()):
+            return
+        log.info("Nobody in the call in %s for %.0f s, hanging up", call.vc.guild.name, EMPTY_HANGUP_SECONDS)
+        await self.end(guild_id, play_sound=False)
+
     async def end(self, guild_id: int, *, play_sound: bool = True) -> bool:
+        timer = self._empty_timers.pop(guild_id, None)
+        if timer is not None and timer is not asyncio.current_task():
+            timer.cancel()
         call = self.calls.pop(guild_id, None)
         if call is None:
             return False

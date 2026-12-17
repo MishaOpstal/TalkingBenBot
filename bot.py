@@ -125,30 +125,31 @@ def main() -> int:
             log.warning("DEV_GUILD_ID is set, so the commands only exist in that server: they don't show up "
                         "in DMs. Leave DEV_GUILD_ID empty when running for real.")
         # After a restart Ben may still be sitting in a channel: pick the call back up quietly
+        # (if nobody's there, the 2-minute empty timer hangs up)
         for guild in bot.guilds:
             channel = guild.me.voice.channel if guild.me and guild.me.voice else None
             if channel is None or calls.get(guild.id) is not None:
                 continue
             async with calls.lock(guild.id):
                 try:
-                    if any(not m.bot for m in channel.members):
-                        await calls.start(channel, ring=False)
-                        log.info("Rejoined call in %s / %s", guild.name, channel.name)
-                    elif guild.voice_client:
-                        await guild.voice_client.disconnect(force=True)
+                    await calls.start(channel, ring=False)
+                    log.info("Rejoined call in %s / %s", guild.name, channel.name)
                 except Exception:
                     log.exception("Couldn't rejoin the call in %s", guild.name)
 
     @bot.event
     async def on_voice_state_update(member: discord.Member, before, after):
         guild = member.guild
-        call = calls.get(guild.id)
+        registered = calls.calls.get(guild.id)  # also while its connection is reconnecting
 
         if member.id == bot.user.id:
             if before.channel is None and after.channel is not None:
                 audit_log.remember_soon(guild)  # who kicked/dragged whom so far, to compare with later
-            elif before.channel and after.channel and before.channel != after.channel and guild.id in calls.calls:
+                calls.watch_empty(guild.id)
+            elif before.channel and after.channel and before.channel != after.channel and registered:
+                registered.someone_joined()  # Ben is new in this channel: let it settle before he talks
                 drags.ben_moved(guild, before.channel, after.channel)
+                calls.watch_empty(guild.id)
             if after.channel is None and guild.id in calls.calls:
                 # Ben dropped out of voice while he didn't hang up himself: kicked, channel
                 # deleted, or py-cord reconnecting. revenge waits a moment to see which, then
@@ -167,17 +168,16 @@ def main() -> int:
                 await become_speaker(guild)
             return
 
-        if call and call.vc.channel and before.channel == call.vc.channel != after.channel:
-            audit_log.remember_soon(guild)  # someone left Ben's call, maybe kicked: not Ben's business
+        ben_channel = registered.current_channel() if registered else None
+        if ben_channel is not None and before.channel != after.channel:
+            if before.channel == ben_channel:
+                audit_log.remember_soon(guild)  # someone left Ben's call, maybe kicked: not Ben's business
+            if after.channel == ben_channel and not member.bot:
+                registered.someone_joined()  # give their client a second to connect before Ben talks
         drags.member_moved(member, before.channel, after.channel)
 
-        # Leave when nobody (human) is left in Ben's channel (unless he was just dragged and
-        # is waiting to see if anyone follows)
-        if call and call.vc.channel and not drags.judging(guild.id) and not any(
-            not m.bot for m in call.vc.channel.members
-        ):
-            log.info("Channel empty in %s, hanging up", guild.name)
-            await calls.end(guild.id, play_sound=False)
+        # Nobody (human) left in Ben's channel? He hangs up after 2 minutes, unless someone comes.
+        calls.watch_empty(guild.id)
 
     try:
         bot.run(config.token)

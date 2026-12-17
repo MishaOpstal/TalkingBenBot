@@ -72,10 +72,6 @@ class Drags:
         return task
 
     # ───────── for the rest of Ben ─────────
-    def judging(self, guild_id: int) -> bool:
-        """Ben was just dragged and is waiting to see if anyone joins him: don't hang up yet."""
-        return guild_id in self._pending
-
     def special_answer(self, guild_id: int | None, user_id: int) -> tuple[str, Path] | None:
         """ "nananana" for someone Ben is teasing, once. None means answer normally."""
         key = (guild_id, user_id)
@@ -190,9 +186,8 @@ class Drags:
 
         home = guild.get_channel(drag.home.id)
         perms = home.permissions_for(guild.me) if home is not None else None
-        if home is None or not (perms.connect and perms.speak) or not has_company(home):
-            await self.calls.end(guild.id, play_sound=False)  # nowhere (or nobody) to go back to
-            return
+        if home is None or not (perms.connect and perms.speak):
+            return  # nowhere to go back to: he stays (and hangs up after 2 minutes alone)
 
         # Walk back by hanging up here and joining there: a fresh connection, like /call.
         # (Moving the existing connection makes py-cord reconnect in ways that can lose him.)
