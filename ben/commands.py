@@ -260,7 +260,7 @@ class BenCommands(commands.Cog):
     @discord.slash_command(description="Ask Talking Ben a question", **EVERYWHERE)
     @discord.option("question", str, description="What do you want to ask Ben?", max_length=200)
     async def ask(self, ctx: discord.ApplicationContext, question: str):
-        picked = self.sounds.pick_answer(self._settings(ctx.guild_id))
+        picked = self.calls.pick_answer(ctx.guild_id, ctx.author.id, self._settings(ctx.guild_id))
         if picked is None:
             await ctx.respond("Ben has no sounds to answer with.", ephemeral=True)
             return
@@ -350,7 +350,7 @@ class BenCommands(commands.Cog):
         else:
             s = GuildSettings()  # DMs: always answer, default chances
 
-        picked = self.sounds.pick_answer(s)
+        picked = self.calls.pick_answer(message.guild.id if message.guild else None, message.author.id, s)
         if picked is None:
             return
         kind, path = picked

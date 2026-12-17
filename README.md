@@ -51,6 +51,8 @@ Ben hangs up by himself when everyone leaves, and picks the call back up by hims
 
 **Don't kick Ben out of a call.** If someone disconnects him, he calls right back (ring, pick up), says "No" instead of "Ben" and kicks them out of the call. Already gone, or fled while he said no? Then it's "Argh". He finds out who did it from the audit log, so he needs **View Audit Log** (without it he still comes back, but just goes "Argh"), and **Move Members** to kick. After 3 comebacks within 5 minutes he gives up and stays out.
 
+**Dragging Ben to another channel** is fine if someone is there, or joins within 5 seconds: "Uhh". Leave him alone there for 5 seconds and he walks back to where he was: "Hmm". Do that 3 times in a row (each drag less than a minute after your last), and on the 3rd he goes "Argh" and drags *you* into that empty channel. Come back and he sends you off again ("Argh"), twice. The 3rd time you come back he gives up with a "Hehehe"... but the next thing he answers you is "Nananana". He keeps count per person, and like kicking, he needs **View Audit Log** to know who dragged him (without it he just walks back with a "Hmm").
+
 ### Ben doesn't hear you, or hears things that aren't there
 
 `/settings strictness`:

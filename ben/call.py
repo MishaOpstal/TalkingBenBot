@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,6 +18,10 @@ from .speech import SpeechModel
 
 log = logging.getLogger("ben.call")
 
+# (guild id, user id) -> ("yes" | "no" | "yapping", file) to answer that person with instead
+# of a random answer, or None to answer normally
+SpecialAnswer = Callable[[int | None, int], "tuple[str, Path] | None"]
+
 WATCHDOG_SECONDS = 3.0
 
 
@@ -28,8 +32,10 @@ class Call:
         speech: SpeechModel,
         settings: SettingsStore,
         sounds: Sounds,
+        special_answer: SpecialAnswer | None = None,
     ) -> None:
         self.vc = vc
+        self.special_answer = special_answer
         self.guild_id = vc.guild.id
         self.settings = settings
         self.sounds = sounds
@@ -106,11 +112,15 @@ class Call:
     # ───────── answering ─────────
     def _answer_from_thread(self, user_id: int) -> None:
         # called from the listener thread
-        self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.answer()))
+        self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.answer(user_id)))
 
-    async def answer(self) -> tuple[str, Path] | None:
-        """Ben gives a random answer. Returns ("yes" | "no" | "yapping", file)."""
-        picked = self.sounds.pick_answer(self.settings.get(self.guild_id))
+    async def answer(self, user_id: int | None = None) -> tuple[str, Path] | None:
+        """Ben answers `user_id`, normally at random. Returns ("yes" | "no" | "yapping", file)."""
+        picked = None
+        if user_id is not None and self.special_answer is not None:
+            picked = self.special_answer(self.guild_id, user_id)
+        if picked is None:
+            picked = self.sounds.pick_answer(self.settings.get(self.guild_id))
         if picked is not None:
             await self.say(picked[1])
         else:
@@ -145,6 +155,12 @@ class CallManager:
         self.sounds = sounds
         self.calls: dict[int, Call] = {}
         self._locks: dict[int, asyncio.Lock] = {}
+        # Lets someone get a different answer than usual (see drags.py)
+        self.special_answer: SpecialAnswer = lambda guild_id, user_id: None
+
+    def pick_answer(self, guild_id: int | None, user_id: int, settings) -> tuple[str, Path] | None:
+        """What Ben answers this person: special_answer, or else a random one."""
+        return self.special_answer(guild_id, user_id) or self.sounds.pick_answer(settings)
 
     def lock(self, guild_id: int) -> asyncio.Lock:
         """Held while Ben is joining or leaving, so two /call's can't trip over each other."""
@@ -172,7 +188,8 @@ class CallManager:
             await asyncio.sleep(0.5)
             await playback.become_speaker(guild)
 
-        call = self.calls[guild.id] = Call(vc, self.speech, self.settings, self.sounds)
+        call = self.calls[guild.id] = Call(vc, self.speech, self.settings, self.sounds,
+                                           lambda gid, uid: self.special_answer(gid, uid))
         await call.start(ring=ring)
         return call
 

@@ -9,9 +9,11 @@ import sys
 
 import discord
 
+from ben.audit import AuditWatcher
 from ben.call import CallManager
 from ben.commands import BenCommands
 from ben.config import ConfigError, load_config
+from ben.drags import Drags
 from ben.guild_settings import SettingsStore
 from ben.invite import server_invite_url, user_install_url
 from ben.playback import become_speaker
@@ -75,7 +77,10 @@ def main() -> int:
 
     store = SettingsStore(config.data_dir)
     calls = CallManager(speech, store, sounds)
-    revenge = Revenge(calls, sounds)
+    audit_log = AuditWatcher()
+    revenge = Revenge(calls, sounds, audit_log)  # kicked out of a call
+    drags = Drags(calls, sounds, audit_log)  # dragged to another channel
+    calls.special_answer = drags.special_answer
 
     intents = discord.Intents.default()  # guilds, voice states, messages; no privileged intents needed
     # READ_CHAT=true: also answer any message saying "Ben". Needs "Message Content Intent"
@@ -139,7 +144,9 @@ def main() -> int:
 
         if member.id == bot.user.id:
             if before.channel is None and after.channel is not None:
-                revenge.remember_soon(guild)  # who kicked whom so far, to compare with later
+                audit_log.remember_soon(guild)  # who kicked/dragged whom so far, to compare with later
+            elif before.channel and after.channel and before.channel != after.channel and guild.id in calls.calls:
+                drags.ben_moved(guild, before.channel, after.channel)
             if after.channel is None and guild.id in calls.calls:
                 # Ben got disconnected while he didn't hang up himself: kicked, or the channel
                 # was deleted. If someone kicked him, he comes back for them.
@@ -157,10 +164,14 @@ def main() -> int:
             return
 
         if call and call.vc.channel and before.channel == call.vc.channel != after.channel:
-            revenge.remember_soon(guild)  # someone left Ben's call, maybe kicked: not Ben's business
+            audit_log.remember_soon(guild)  # someone left Ben's call, maybe kicked: not Ben's business
+        drags.member_moved(member, before.channel, after.channel)
 
-        # Leave when nobody (human) is left in Ben's channel
-        if call and call.vc.channel and not any(not m.bot for m in call.vc.channel.members):
+        # Leave when nobody (human) is left in Ben's channel (unless he was just dragged and
+        # is waiting to see if anyone follows)
+        if call and call.vc.channel and not drags.judging(guild.id) and not any(
+            not m.bot for m in call.vc.channel.members
+        ):
             log.info("Channel empty in %s, hanging up", guild.name)
             await calls.end(guild.id, play_sound=False)
 

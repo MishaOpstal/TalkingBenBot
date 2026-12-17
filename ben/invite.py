@@ -28,8 +28,8 @@ NEEDS: dict[str, str] = {
     "use_voice_activation": "talk without push-to-talk",
     "request_to_speak": "raise his hand in Stage channels",
     "mute_members": "make himself a speaker in Stage channels",
-    "move_members": "kick people who hang up on him (/settings phone) or kick him out of a call",
-    "view_audit_log": "see who kicked him out of a call",
+    "move_members": "kick people who hang up on him (/settings phone), kick him out of a call or drag him around",
+    "view_audit_log": "see who kicked him out of a call or dragged him around",
 }
 
 ALL_PERMISSIONS = discord.Permissions(**dict.fromkeys(NEEDS, True))
