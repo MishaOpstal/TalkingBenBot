@@ -4,6 +4,11 @@ When someone disconnects him, he calls back in (ring, pick up), and instead of h
 greeting he says "No" and kicks out whoever did it. If they're already gone by then, or
 leave before he can kick them, he goes "Argh" instead. Who did it comes from the audit log
 (audit.py); without "View Audit Log" he still comes back, but it's just "Argh".
+
+Not every time Ben drops out of voice is a kick: py-cord sometimes repairs the voice
+connection by leaving and rejoining (after a move, for example). So he first waits a few
+seconds to see if he's back by himself, and if he was gone without anyone kicking him he
+just rejoins quietly.
 """
 
 from __future__ import annotations
@@ -25,6 +30,8 @@ log = logging.getLogger("ben.revenge")
 # Give up after this many comebacks in a row, so a determined admin can still get rid of him.
 MAX_COMEBACKS = 3
 COMEBACK_WINDOW = 5 * 60  # seconds
+# How long py-cord gets to rejoin by itself before Ben counts as gone
+RECONNECT_GRACE = 5.0
 
 
 class Revenge:
@@ -46,24 +53,35 @@ class Revenge:
         recent.append(now)
         return True
 
-    def kicked(self, guild: discord.Guild, channel: discord.abc.Connectable) -> None:
-        """Ben got disconnected from `channel` by someone. Called from on_voice_state_update."""
+    def left_voice(self, guild: discord.Guild, channel: discord.abc.Connectable) -> None:
+        """Ben dropped out of voice during a call without hanging up. Called from
+        on_voice_state_update."""
         self.audit.something_happened(guild)
-        task = asyncio.create_task(self._come_back(guild, channel), name=f"ben-revenge-{guild.id}")
+        task = asyncio.create_task(self._after_leaving(guild, channel), name=f"ben-revenge-{guild.id}")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _come_back(self, guild: discord.Guild, channel) -> None:
+    async def _after_leaving(self, guild: discord.Guild, channel) -> None:
         try:
-            await self._come_back_inner(guild, channel)
+            call = self.calls.calls.get(guild.id)
+            waited = 0.0
+            while waited < RECONNECT_GRACE:
+                await asyncio.sleep(0.25)
+                waited += 0.25
+                if guild.me.voice is not None and guild.me.voice.channel is not None:
+                    log.info("Ben's voice connection in %s dropped and came back by itself", guild.name)
+                    return
+            if call is not None and self.calls.calls.get(guild.id) is call:
+                await self.calls.end(guild.id, play_sound=False)
+            await self._come_back(guild, channel)
         except Exception:
             log.exception("Ben couldn't come back to %s", guild.name)
 
-    async def _come_back_inner(self, guild: discord.Guild, channel) -> None:
+    async def _come_back(self, guild: discord.Guild, channel) -> None:
         if audit.can_read(guild):
             culprit_id = await self.audit.who(guild, discord.AuditLogAction.member_disconnect)
             if culprit_id is None:
-                log.info("Ben left the call in %s, but nobody kicked him: not coming back", guild.name)
+                await self._rejoin_quietly(guild, channel)
                 return
         else:
             log.warning("Someone kicked Ben out of a call in %s. Give him \"View Audit Log\" so he knows who.",
@@ -99,6 +117,20 @@ class Revenge:
             if not kicked:
                 await playback.play(call.vc, self.sounds.find("argh") or self.sounds.find("no"))
         await self._announce(channel, culprit_id, kicked)
+
+    async def _rejoin_quietly(self, guild: discord.Guild, channel) -> None:
+        """Ben lost the connection, nobody kicked him: just get back in."""
+        channel = guild.get_channel(channel.id)
+        if channel is None or not any(not m.bot for m in channel.members):
+            return
+        perms = channel.permissions_for(guild.me)
+        if not (perms.connect and perms.speak) or not self._may_come_back(guild.id):
+            return
+        async with self.calls.lock(guild.id):
+            if self.calls.get(guild.id) is not None:
+                return
+            log.info("Ben lost the call in %s / %s (nobody kicked him), rejoining", guild.name, channel.name)
+            await self.calls.start(channel, ring=False)
 
     @staticmethod
     def _in_call(call, user_id: int | None) -> discord.Member | None:

@@ -148,11 +148,13 @@ def main() -> int:
             elif before.channel and after.channel and before.channel != after.channel and guild.id in calls.calls:
                 drags.ben_moved(guild, before.channel, after.channel)
             if after.channel is None and guild.id in calls.calls:
-                # Ben got disconnected while he didn't hang up himself: kicked, or the channel
-                # was deleted. If someone kicked him, he comes back for them.
+                # Ben dropped out of voice while he didn't hang up himself: kicked, channel
+                # deleted, or py-cord reconnecting. revenge waits a moment to see which, then
+                # ends the call, comes back for whoever kicked him, or quietly rejoins.
                 if before.channel is not None:
-                    revenge.kicked(guild, before.channel)  # first reads the audit log, then calls back
-                await calls.end(guild.id, play_sound=False)
+                    revenge.left_voice(guild, before.channel)
+                else:
+                    await calls.end(guild.id, play_sound=False)
             elif (
                 isinstance(after.channel, discord.StageChannel)
                 and after.suppress

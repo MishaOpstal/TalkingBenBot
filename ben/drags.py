@@ -130,7 +130,7 @@ class Drags:
                     await asyncio.wait_for(drag.company.wait(), COMPANY_WAIT)
                 except asyncio.TimeoutError:
                     pass
-            call = self.calls.get(guild.id)
+            call = await self._connected_call(guild.id)
             if call is None:
                 return
             if has_company(call.vc.channel):
@@ -147,6 +147,15 @@ class Drags:
                 mover.cancel()
             if self._pending.get(guild.id) is drag:
                 del self._pending[guild.id]
+
+    async def _connected_call(self, guild_id: int, wait: float = 5.0):
+        """The call, once its voice connection is up (it can be reconnecting right after a move)."""
+        for _ in range(int(wait / 0.25)):
+            call = self.calls.get(guild_id)
+            if call is not None or guild_id not in self.calls.calls:
+                return call
+            await asyncio.sleep(0.25)
+        return self.calls.get(guild_id)
 
     def _strike(self, guild_id: int, user_id: int) -> int:
         now = time.monotonic()
@@ -171,6 +180,9 @@ class Drags:
         await call.vc.move_to(home)
         if isinstance(home, discord.StageChannel):
             await playback.become_speaker(guild)
+        call = await self._connected_call(guild.id)  # py-cord may reconnect after the move
+        if call is None:
+            return
 
         if strikes < STRIKES_TO_BANISH:
             await call.say(self.sounds.find("hmm"))
