@@ -64,30 +64,40 @@ class Revenge:
     async def _after_leaving(self, guild: discord.Guild, channel) -> None:
         try:
             call = self.calls.calls.get(guild.id)
+            # Look up who did it right away, while waiting to see if py-cord rejoins by itself
+            # (it sometimes does even after a real kick, so being back proves nothing).
+            who = None
+            if audit.can_read(guild):
+                who = asyncio.create_task(self.audit.who(guild, discord.AuditLogAction.member_disconnect))
+            back = False
             waited = 0.0
             while waited < RECONNECT_GRACE:
                 await asyncio.sleep(0.25)
                 waited += 0.25
                 if guild.me.voice is not None and guild.me.voice.channel is not None:
-                    log.info("Ben's voice connection in %s dropped and came back by itself", guild.name)
-                    return
+                    back = True
+                    break
+            culprit_id = await who if who is not None else None
+
             if call is None or self.calls.calls.get(guild.id) is not call:
                 return  # a new call started meanwhile (/call, or Ben walking back after a drag)
+            if culprit_id is None and (back or who is not None):
+                if back:
+                    log.info("Ben's voice connection in %s dropped and came back by itself", guild.name)
+                    return
+                await self.calls.end(guild.id, play_sound=False)
+                await self._rejoin_quietly(guild, channel)
+                return
+            if who is None:
+                log.warning("Someone kicked Ben out of a call in %s. Give him \"View Audit Log\" so he knows who.",
+                            guild.name)
+            # Kicked. Even if py-cord pulled him back in, start fresh: that connection is suspect.
             await self.calls.end(guild.id, play_sound=False)
-            await self._come_back(guild, channel)
+            await self._come_back(guild, channel, culprit_id)
         except Exception:
             log.exception("Ben couldn't come back to %s", guild.name)
 
-    async def _come_back(self, guild: discord.Guild, channel) -> None:
-        if audit.can_read(guild):
-            culprit_id = await self.audit.who(guild, discord.AuditLogAction.member_disconnect)
-            if culprit_id is None:
-                await self._rejoin_quietly(guild, channel)
-                return
-        else:
-            log.warning("Someone kicked Ben out of a call in %s. Give him \"View Audit Log\" so he knows who.",
-                        guild.name)
-            culprit_id = None
+    async def _come_back(self, guild: discord.Guild, channel, culprit_id: int | None) -> None:
 
         channel = guild.get_channel(channel.id)  # gone if the channel was deleted
         if channel is None or not any(not m.bot for m in channel.members):

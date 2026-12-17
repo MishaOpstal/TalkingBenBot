@@ -25,6 +25,9 @@ TRIES = 6
 WAIT = 0.5
 # Without a snapshot, only entries this fresh can be the one.
 FRESH_SECONDS = 15
+# After something happens to Ben, no snapshots for this long (or while a lookup runs): one
+# taken now could already contain it, which would hide who did it.
+FREEZE_SECONDS = 20
 
 
 def can_read(guild: discord.Guild) -> bool:
@@ -35,9 +38,8 @@ class AuditWatcher:
     def __init__(self) -> None:
         # (guild id, action) -> {entry id: count}
         self._seen: dict[tuple[int, discord.AuditLogAction], dict[int, int]] = {}
-        # When something last happened to Ben: snapshots from around then may already
-        # contain it, which would hide who did it.
-        self._last_event: dict[int, float] = {}
+        self._frozen_until: dict[int, float] = {}
+        self._lookups: dict[int, int] = {}  # guild id -> lookups running
         self._tasks: set[asyncio.Task] = set()
 
     @staticmethod
@@ -48,9 +50,8 @@ class AuditWatcher:
         """Take a snapshot of who moved and disconnected whom so far."""
         if delay:
             await asyncio.sleep(delay)
-        if not can_read(guild):
+        if not can_read(guild) or self._frozen(guild.id):
             return
-        started = time.monotonic()
         snapshot = {}
         try:
             for action in ACTIONS:
@@ -58,8 +59,8 @@ class AuditWatcher:
         except discord.HTTPException as exc:
             log.debug("Couldn't read the audit log of %s: %s", guild.name, exc)
             return
-        if self._last_event.get(guild.id, float("-inf")) > started - 2:
-            return
+        if self._frozen(guild.id):
+            return  # something happened while reading
         for action, seen in snapshot.items():
             self._seen[guild.id, action] = seen
 
@@ -72,7 +73,10 @@ class AuditWatcher:
 
     def something_happened(self, guild: discord.Guild) -> None:
         """Call this right when Ben gets kicked or dragged, before looking up who did it."""
-        self._last_event[guild.id] = time.monotonic()
+        self._frozen_until[guild.id] = time.monotonic() + FREEZE_SECONDS
+
+    def _frozen(self, guild_id: int) -> bool:
+        return self._lookups.get(guild_id, 0) > 0 or time.monotonic() < self._frozen_until.get(guild_id, 0.0)
 
     async def who(
         self,
@@ -83,6 +87,13 @@ class AuditWatcher:
         """The ID of whoever just did `action` (to Ben), or None if it can't be found."""
         if not can_read(guild):
             return None
+        self._lookups[guild.id] = self._lookups.get(guild.id, 0) + 1
+        try:
+            return await self._who(guild, action, match)
+        finally:
+            self._lookups[guild.id] -= 1
+
+    async def _who(self, guild, action, match) -> int | None:
         seen = self._seen.get((guild.id, action))
         for attempt in range(TRIES):
             if attempt:

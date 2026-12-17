@@ -30,6 +30,9 @@ WATCHDOG_SECONDS = 3.0
 JOIN_SETTLE_SECONDS = 1.0
 # Ben hangs up after his channel has had nobody (human) in it for this long.
 EMPTY_HANGUP_SECONDS = 120.0
+# py-cord sometimes gets stuck rebuilding a voice connection: Ben looks present but can't
+# hear or talk. After this long without a working connection he connects again from scratch.
+STUCK_SECONDS = 12.0
 
 
 def has_people(channel) -> bool:
@@ -57,6 +60,8 @@ class Call:
         self.listener: BenListener | None = None
         self._secret_key: bytes | None = None
         self._watchdog: asyncio.Task | None = None
+        # Called when the voice connection stays down (set by CallManager)
+        self.on_stuck: Callable[[Call], None] | None = None
         self._talk_lock = asyncio.Lock()
         self._quiet_until = time.monotonic() + JOIN_SETTLE_SECONDS  # Ben himself just joined
         self.ended = False
@@ -120,11 +125,20 @@ class Call:
             pass
 
     async def _watch(self) -> None:
-        """Restart listening if py-cord's receiver died or the voice connection was renewed."""
+        """Restart listening if py-cord's receiver died or the voice connection was renewed,
+        and report a voice connection that stays down."""
+        down_since: float | None = None
         while not self.ended:
             await asyncio.sleep(WATCHDOG_SECONDS)
             if not self.vc.is_connected():
+                down_since = down_since or time.monotonic()
+                if time.monotonic() - down_since >= STUCK_SECONDS and self.on_stuck is not None:
+                    log.warning("Voice connection in %s has been down for %.0f s", self.vc.guild.name,
+                                time.monotonic() - down_since)
+                    self.on_stuck(self)
+                    return
                 continue
+            down_since = None
             key = bytes(self.vc.secret_key or [])
             if not self.vc.is_recording() or (self._secret_key and key != self._secret_key):
                 log.info("Voice receiver stopped or reconnected, restarting it")
@@ -180,6 +194,7 @@ class CallManager:
         self.calls: dict[int, Call] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self._empty_timers: dict[int, asyncio.Task] = {}
+        self._revivals: set[asyncio.Task] = set()
         # Lets someone get a different answer than usual (see drags.py)
         self.special_answer: SpecialAnswer = lambda guild_id, user_id: None
 
@@ -215,9 +230,34 @@ class CallManager:
 
         call = self.calls[guild.id] = Call(vc, self.speech, self.settings, self.sounds,
                                            lambda gid, uid: self.special_answer(gid, uid))
+        call.on_stuck = lambda stuck: self._spawn_revive(guild.id, stuck)
         self.watch_empty(guild.id)
         await call.start(ring=ring)
         return call
+
+    # ───────── stuck connections ─────────
+    def _spawn_revive(self, guild_id: int, call: Call) -> None:
+        task = asyncio.create_task(self._revive(guild_id, call), name=f"ben-revive-{guild_id}")
+        self._revivals.add(task)
+        task.add_done_callback(self._revivals.discard)
+
+    async def _revive(self, guild_id: int, call: Call) -> None:
+        """Replace a call whose voice connection got stuck with a fresh one, same channel."""
+        try:
+            async with self.lock(guild_id):
+                if self.calls.get(guild_id) is not call or call.ended:
+                    return
+                me = call.vc.guild.me
+                channel = me.voice.channel if me is not None and me.voice is not None else None
+                if channel is None:
+                    log.info("Voice connection stuck in %s and Ben isn't in a channel: hanging up",
+                             call.vc.guild.name)
+                    await self.end(guild_id, play_sound=False)
+                    return
+                log.warning("Voice connection stuck in %s / %s, connecting again", call.vc.guild.name, channel.name)
+                await self.start(channel, ring=False)
+        except Exception:
+            log.exception("Couldn't reconnect the stuck call in guild %s", guild_id)
 
     # ───────── hanging up when nobody's there ─────────
     def watch_empty(self, guild_id: int) -> None:

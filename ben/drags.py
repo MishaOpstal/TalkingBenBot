@@ -68,8 +68,13 @@ class Drags:
     def _spawn(self, coro, name: str) -> asyncio.Task:
         task = asyncio.create_task(coro, name=name)
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(self._done)
         return task
+
+    def _done(self, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            log.error("%s failed", task.get_name(), exc_info=task.exception())
 
     # ───────── for the rest of Ben ─────────
     def special_answer(self, guild_id: int | None, user_id: int) -> tuple[str, Path] | None:
@@ -105,8 +110,10 @@ class Drags:
         if drag is not None and after.id == drag.dest.id:
             drag.company.set()
 
-        call = self.calls.get(guild.id)
-        if call is not None and call.vc.channel is not None and after.id == call.vc.channel.id:
+        # the registered call, also while its connection is reconnecting
+        call = self.calls.calls.get(guild.id)
+        ben_channel = call.current_channel() if call is not None else None
+        if ben_channel is not None and after.id == ben_channel.id:
             self._came_back(guild, member)
 
     # ───────── being dragged ─────────
@@ -235,18 +242,26 @@ class Drags:
             del self._banished[key]
             return
 
-        call = self.calls.get(guild.id)
         if banished.send_backs > 0:
             banished.send_backs -= 1
             banished.until = time.monotonic() + BANISH_MEMORY
-
-            async def send_off_again():
-                await call.say(self.sounds.find("argh"))
-                await self._send_off(member, dest)
-
-            self._spawn(send_off_again(), f"ben-banish-{guild.id}")
+            log.info("%s came back to %s while banished, sending them off again", member, guild.name)
+            self._spawn(self._say_then(guild, "argh", self._send_off(member, dest)), f"ben-banish-{guild.id}")
         else:
             del self._banished[key]
             self._teased.add(key)
             log.info("%s came back to %s for the 3rd time, Ben gives up", member, guild.name)
-            self._spawn(call.say(self.sounds.find("hehehe")), f"ben-hehehe-{guild.id}")
+            self._spawn(self._say_then(guild, "hehehe"), f"ben-hehehe-{guild.id}")
+
+    async def _say_then(self, guild: discord.Guild, sound: str, then=None) -> None:
+        """Say `sound` once Ben's voice connection works (it may be reconnecting), then do `then`.
+        `then` happens even if he couldn't say it."""
+        try:
+            call = await self._connected_call(guild.id, wait=15.0)
+            if call is not None:
+                await call.say(self.sounds.find(sound))
+            else:
+                log.info("Couldn't say %s in %s: no voice connection", sound, guild.name)
+        finally:
+            if then is not None:
+                await then
