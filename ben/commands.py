@@ -1,8 +1,10 @@
 """Slash commands and chat replies.
 
-/call /hangup /ask /say   everyone (/ask and /say also work in DMs)
-/settings ...             people with "Manage Server"
-@Ben, replies to Ben, DMs Ben answers in chat
+/call /hangup              everyone, in servers Ben is in
+/ask /say /invite          everyone, everywhere: servers, Ben's DMs, and (when added to
+                           your account) DMs and group chats with friends
+/settings ...              people with "Manage Server"
+@Ben, replies to Ben, DMs  Ben answers in chat
 """
 
 from __future__ import annotations
@@ -17,12 +19,22 @@ from discord.ext import commands
 from .ben_grammar import guess as meant_for_ben
 from .call import CallManager
 from .guild_settings import STRICTNESS, WAKE_MODES, GuildSettings, SettingsStore
+from .invite import (CALL_REQUIRED, CHAT_REQUIRED, link_view, missing, missing_permissions_message,
+                     server_invite_url, user_install_url)
 from .sounds import Sounds, label
 
 log = logging.getLogger("ben.commands")
 
-GUILD_ONLY = {discord.InteractionContextType.guild}
-GUILD_AND_DM = {discord.InteractionContextType.guild, discord.InteractionContextType.bot_dm}
+Ctx = discord.InteractionContextType
+Install = discord.IntegrationType
+# Needs Ben in the server (voice, settings).
+SERVER_ONLY = {"contexts": {Ctx.guild}, "integration_types": {Install.guild_install}}
+# Works anywhere: in servers, in DMs with Ben, and, once someone adds Ben to their own
+# account ("user install"), in their DMs and group chats with friends too.
+EVERYWHERE = {
+    "contexts": {Ctx.guild, Ctx.bot_dm, Ctx.private_channel},
+    "integration_types": {Install.guild_install, Install.user_install},
+}
 CHAT_MESSAGE_TYPES = {discord.MessageType.default, discord.MessageType.reply}
 
 GREEN = discord.Colour.green()
@@ -90,7 +102,7 @@ class BenCommands(commands.Cog):
         "settings",
         "Change how Talking Ben behaves in this server",
         default_member_permissions=discord.Permissions(manage_guild=True),
-        contexts=GUILD_ONLY,
+        **SERVER_ONLY,
     )
 
     def __init__(
@@ -107,10 +119,31 @@ class BenCommands(commands.Cog):
         self.store = store
         self.sounds = sounds
         self.read_chat = read_chat
+        # Set at startup from the developer portal settings (bot.py)
+        self.user_install_enabled = False
 
     # ───────── helpers ─────────
     def _settings(self, guild_id: int | None) -> GuildSettings:
-        return self.store.get(guild_id) if guild_id else GuildSettings()
+        # Only servers Ben is actually in have settings. Elsewhere (DMs, or a server where
+        # someone uses Ben from their own account) he uses the defaults.
+        if guild_id and self.bot.get_guild(guild_id) is not None:
+            return self.store.get(guild_id)
+        return GuildSettings()
+
+    @property
+    def app_id(self) -> int:
+        return self.bot.application_id or self.bot.user.id
+
+    async def _tell_missing(self, ctx: discord.ApplicationContext, lacking: list[str], *,
+                            channel=None, what: str | None = None) -> None:
+        embed, view = missing_permissions_message(self.app_id, ctx.guild, lacking, channel=channel, what=what)
+        kwargs = {"embed": embed, "ephemeral": True}
+        if view is not None:
+            kwargs["view"] = view
+        if ctx.response.is_done():
+            await ctx.followup.send(**kwargs)
+        else:
+            await ctx.respond(**kwargs)
 
     def _embed(self, text: str, colour: discord.Colour = BROWN) -> discord.Embed:
         e = discord.Embed(description=text, colour=colour)
@@ -123,7 +156,7 @@ class BenCommands(commands.Cog):
         return percent > 0 and random.random() * 100 < percent
 
     # ───────── calls ─────────
-    @discord.slash_command(description="Call Talking Ben into your voice channel", contexts=GUILD_ONLY)
+    @discord.slash_command(description="Call Talking Ben into your voice channel", **SERVER_ONLY)
     async def call(self, ctx: discord.ApplicationContext):
         voice = ctx.author.voice if isinstance(ctx.author, discord.Member) else None
         if voice is None or voice.channel is None:
@@ -136,10 +169,9 @@ class BenCommands(commands.Cog):
             return
 
         perms = voice.channel.permissions_for(ctx.guild.me)
-        if not (perms.connect and perms.speak):
-            await ctx.respond(
-                f"I need **Connect** and **Speak** permissions in {voice.channel.mention}.", ephemeral=True
-            )
+        lacking = missing(perms, CALL_REQUIRED)
+        if lacking:
+            await self._tell_missing(ctx, lacking, channel=voice.channel, what=f"join {voice.channel.mention}")
             return
 
         lock = self.calls.lock(ctx.guild_id)
@@ -170,7 +202,11 @@ class BenCommands(commands.Cog):
             how = "Just ask him something."
         await ctx.followup.send(embed=self._embed(f"📞 {ctx.author.mention} called Ben! {how}", GREEN))
 
-    @discord.slash_command(description="Hang up on Talking Ben", contexts=GUILD_ONLY)
+        if isinstance(voice.channel, discord.StageChannel) and not perms.mute_members:
+            await self._tell_missing(ctx, ["mute_members"], channel=voice.channel,
+                                     what="make himself a speaker (until then someone has to invite him up)")
+
+    @discord.slash_command(description="Hang up on Talking Ben", **SERVER_ONLY)
     async def hangup(self, ctx: discord.ApplicationContext):
         call = self.calls.get(ctx.guild_id)
         if call is None:
@@ -208,7 +244,8 @@ class BenCommands(commands.Cog):
     async def _reply_with(self, ctx: discord.ApplicationContext, kind: str, path: Path, question: str | None):
         text = answer_text(kind, path)
         if question:
-            who = f"{ctx.author.mention}: " if ctx.guild else ""
+            # in Ben's own DMs it's obvious who asked, everywhere else say who
+            who = "" if ctx.interaction.context == Ctx.bot_dm else f"{ctx.author.mention}: "
             text = f"{who}**{question}**\n\n{text}"
 
         call = self.calls.get(ctx.guild_id)
@@ -220,7 +257,7 @@ class BenCommands(commands.Cog):
             # not in a call: send the sound along so you can still hear him
             await ctx.respond(embed=self._embed(text), file=discord.File(path))
 
-    @discord.slash_command(description="Ask Talking Ben a question", contexts=GUILD_AND_DM)
+    @discord.slash_command(description="Ask Talking Ben a question", **EVERYWHERE)
     @discord.option("question", str, description="What do you want to ask Ben?", max_length=200)
     async def ask(self, ctx: discord.ApplicationContext, question: str):
         picked = self.sounds.pick_answer(self._settings(ctx.guild_id))
@@ -229,7 +266,7 @@ class BenCommands(commands.Cog):
             return
         await self._reply_with(ctx, *picked, question)
 
-    @discord.slash_command(description="Make Talking Ben say something specific", contexts=GUILD_AND_DM)
+    @discord.slash_command(description="Make Talking Ben say something specific", **EVERYWHERE)
     @discord.option("what", str, description="What Ben says", choices=["yes", "no", "yapping"])
     async def say(self, ctx: discord.ApplicationContext, what: str):
         path = self.sounds.pick(what)
@@ -237,6 +274,46 @@ class BenCommands(commands.Cog):
             await ctx.respond(f"Ben has no '{what}' sound.", ephemeral=True)
             return
         await self._reply_with(ctx, what, path, None)
+
+    # ───────── invite ─────────
+    @discord.slash_command(description="Get a link to add Talking Ben to a server or to your account",
+                           **EVERYWHERE)
+    async def invite(self, ctx: discord.ApplicationContext):
+        guild = self.bot.get_guild(ctx.guild_id) if ctx.guild_id else None
+        embed = self._embed("☎️ Take Ben with you!")
+        embed.add_field(
+            name="➕ Add to a server",
+            value="Ben joins the server: `/call` him in voice, chat with him, change `/settings`.",
+            inline=False,
+        )
+        buttons = [("Add to server", "➕", server_invite_url(self.app_id))]
+
+        if ctx.guild_id and guild is None:
+            # used from someone's account in a server Ben isn't in (yet)
+            embed.add_field(name="🏠 This server", value="Ben isn't in this server yet. "
+                            "Someone with **Manage Server** can add him here.", inline=False)
+            buttons.insert(0, ("Add to this server", "🏠", server_invite_url(self.app_id, guild_id=ctx.guild_id)))
+
+        if self.user_install_enabled:
+            embed.add_field(
+                name="👤 Add to my apps",
+                value="Use `/ask`, `/say` and `/invite` anywhere: in DMs and group chats with friends, "
+                "and in servers Ben isn't in.",
+                inline=False,
+            )
+            buttons.append(("Add to my apps", "👤", user_install_url(self.app_id)))
+
+        lacking = missing(guild.me.guild_permissions) if guild is not None and guild.me else []
+        if lacking:
+            embed.add_field(
+                name="🔒 Missing here",
+                value="Ben is missing " + ", ".join(f"**{p.replace('_', ' ').title()}**" for p in lacking)
+                + " in this server. **Grant permissions** fixes that.",
+                inline=False,
+            )
+            buttons.insert(0, ("Grant permissions", "🔑", server_invite_url(self.app_id, guild_id=guild.id)))
+
+        await ctx.respond(embed=embed, view=link_view(*buttons[:5]), ephemeral=True)
 
     # ───────── chat ─────────
     async def _is_reply_to_me(self, message: discord.Message) -> bool:
@@ -260,6 +337,9 @@ class BenCommands(commands.Cog):
             s = self.store.get(message.guild.id)
             if not s.chat:
                 return
+            perms = message.channel.permissions_for(message.guild.me)
+            if missing(perms, CHAT_REQUIRED):
+                return  # he can't say anything here, not even that he's missing something
             talking_to_ben = (
                 self.bot.user in message.mentions
                 or (self.read_chat and meant_for_ben(message.content or ""))
@@ -275,7 +355,12 @@ class BenCommands(commands.Cog):
             return
         kind, path = picked
 
-        await message.reply(answer_text(kind, path), mention_author=False)
+        text = answer_text(kind, path)
+        try:
+            await message.reply(text, mention_author=False)
+        except discord.Forbidden:
+            # replying needs Read Message History; a plain message still works without it
+            await message.channel.send(text)
         call = self.calls.get(message.guild.id) if message.guild else None
         if call:
             await call.say(path)
@@ -366,11 +451,36 @@ class BenCommands(commands.Cog):
             changes["refuse_hangup_chance"] = refuse_hangups
         s = self.store.update(ctx.guild_id, **changes) if changes else self.store.get(ctx.guild_id)
         note = "✅ Updated."
-        if s.refuse_hangup_chance and not ctx.guild.me.guild_permissions.move_members:
-            note += " (Ben needs the **Move Members** permission to kick people, without it he only says no.)"
         await self._show(ctx, s, note)
+        if s.refuse_hangup_chance and not ctx.guild.me.guild_permissions.move_members:
+            await self._tell_missing(ctx, ["move_members"], what="kick people (without it he only says no)")
 
     @settings_group.command(name="reset", description="Put every setting back to default")
     async def settings_reset(self, ctx: discord.ApplicationContext):
         s = self.store.reset(ctx.guild_id)
         await self._show(ctx, s, "✅ Back to defaults.")
+
+    # ───────── errors ─────────
+    @commands.Cog.listener()
+    async def on_application_command_error(self, ctx: discord.ApplicationContext, error: discord.DiscordException):
+        original = getattr(error, "original", error)
+        if isinstance(original, discord.Forbidden) and ctx.guild is not None and ctx.guild.me is not None:
+            channel = ctx.channel if isinstance(ctx.channel, discord.abc.GuildChannel) else None
+            have = channel.permissions_for(ctx.guild.me) if channel else ctx.guild.me.guild_permissions
+            lacking = missing(have) or ["view_channel"]
+            log.warning("/%s in %s: missing permissions %s (%s)", ctx.command, ctx.guild.name, lacking, original)
+            try:
+                await self._tell_missing(ctx, lacking, channel=channel, what=f"do `/{ctx.command}`")
+            except discord.HTTPException:
+                pass
+            return
+
+        log.error("/%s failed", ctx.command, exc_info=original)
+        try:
+            msg = "📵 Something went wrong, try again."
+            if ctx.response.is_done():
+                await ctx.followup.send(msg, ephemeral=True)
+            else:
+                await ctx.respond(msg, ephemeral=True)
+        except discord.HTTPException:
+            pass

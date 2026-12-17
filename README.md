@@ -5,11 +5,12 @@ Talking Ben in your Discord voice channel. `/call` him, say "Ben", ask a questio
 ## Setup
 
 1. **Make the bot** at <https://discord.com/developers/applications>: New Application → **Bot** → **Reset Token**, copy it. No privileged intents needed.
+   For DMs with friends: **Installation** → Installation Contexts → tick **User Install** (Ben warns in the log when it's off).
 2. **Configure**: copy `.env.example` to `.env` and paste the token after `DISCORD_TOKEN=`.
 3. **Run** it, either way:
    - Docker: `docker compose up -d --build`
    - Python 3.10 to 3.14 with git and ffmpeg installed: `pip install -r requirements.txt` then `python bot.py`
-4. **Invite** Ben with the link printed in the log on startup (it has the right permissions already).
+4. **Invite** Ben with the link printed in the log on startup, or `/invite` once he's somewhere. The link is built from the permissions Ben actually uses (`ben/invite.py`).
 
 The speech model (~40 MB) downloads by itself the first time.
 
@@ -19,8 +20,9 @@ The speech model (~40 MB) downloads by itself the first time.
 |---|---|---|
 | `/call` | everyone | Ben joins your voice channel (unless he's not in the mood) |
 | `/hangup` | everyone | Ben leaves (unless he refuses) |
-| `/ask question` | everyone, also in DMs | Ben answers out loud in the call, or with a sound file if he isn't in one |
-| `/say yes/no/yapping` | everyone, also in DMs | Make Ben say that |
+| `/ask question` | everyone, everywhere | Ben answers out loud in the call, or with a sound file if he isn't in one |
+| `/say yes/no/yapping` | everyone, everywhere | Make Ben say that |
+| `/invite` | everyone, everywhere | Links to add Ben to a server or to your own account, plus a "Grant permissions" button when he's missing any |
 | `/settings show` | Manage Server | See everything below |
 | `/settings listening` | Manage Server | Voice on/off. Off = only `/ask` works |
 | `/settings mode` | Manage Server | `name`: say "Ben" first. `always`: answers whatever anyone says, like the app |
@@ -30,6 +32,18 @@ The speech model (~40 MB) downloads by itself the first time.
 | `/settings chat` | Manage Server | Text chat answers on/off |
 | `/settings phone` | Manage Server | % chance he ignores a `/call` or refuses a `/hangup` (default 5 / 5). Refusing kicks you from voice if he has **Move Members** |
 | `/settings reset` | Manage Server | Back to defaults |
+
+### DMs
+
+- **DM Ben himself**: just type, he answers every message. `/ask` and `/say` work there too.
+- **DMs and group chats with friends**: press **Add to my apps** in `/invite`. Then `/ask`, `/say` and `/invite` show up in every chat, like Wordle does. Ben can't read those chats, so it's slash commands only there.
+- Commands don't show up in any DM while `DEV_GUILD_ID` is set: Discord only allows server-only commands in that server.
+
+### Missing permissions
+
+When Ben can't do something because a permission is missing, he tells whoever tried, which permission it is, and gives a **Grant permissions** button (it re-adds Ben to the same server with the missing permissions, without kicking him). If his role has it but a channel blocks it, he says that instead.
+
+### Chat
 
 In text chat Ben answers when you @mention him, reply to one of his messages, or DM him. With `READ_CHAT=true` he also answers messages that talk to him without a ping ("ben denk jij dat...", "dat vindt ben ook toch ben?"), while "ik ben moe" or "ben je thuis?" leave him alone. A set of Dutch grammar rules decides that in a few microseconds (`ben/ben_grammar.py`).
 

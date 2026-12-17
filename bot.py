@@ -13,26 +13,23 @@ from ben.call import CallManager
 from ben.commands import BenCommands
 from ben.config import ConfigError, load_config
 from ben.guild_settings import SettingsStore
+from ben.invite import server_invite_url, user_install_url
 from ben.playback import become_speaker
 from ben.sounds import Sounds
 from ben.speech import SpeechModel, resolve_model_path
 
 log = logging.getLogger("ben")
 
-# Permissions Ben needs, used for the invite link printed at startup.
-INVITE_PERMISSIONS = discord.Permissions(
-    view_channel=True,
-    send_messages=True,
-    embed_links=True,
-    attach_files=True,
-    read_message_history=True,  # to see when you reply to Ben
-    connect=True,
-    speak=True,
-    use_voice_activation=True,
-    mute_members=True,  # only to become a speaker in Stage channels
-    move_members=True,  # only for kicking people who try to hang up on Ben (/settings phone)
-    request_to_speak=True,
-)
+
+async def user_install_enabled(bot: discord.Bot) -> bool:
+    """Is "User Install" switched on in the developer portal (Installation page)?"""
+    try:
+        data = await bot.http.application_info()
+    except discord.HTTPException:
+        log.warning("Couldn't read the app's install settings, assuming User Install is on")
+        return True
+    config = data.get("integration_types_config") or {}
+    return "1" in config or 1 in config
 
 
 def load_opus() -> None:
@@ -88,16 +85,36 @@ def main() -> int:
         debug_guilds=[config.dev_guild_id] if config.dev_guild_id else None,
         activity=discord.CustomActivity("☎️ /call me"),
     )
-    bot.add_cog(BenCommands(bot, calls, store, sounds, read_chat=config.read_chat))
+    cog = BenCommands(bot, calls, store, sounds, read_chat=config.read_chat)
+    bot.add_cog(cog)
+
+    @bot.event
+    async def on_connect():
+        # Replaces py-cord's own on_connect, which only syncs the commands. Before syncing,
+        # check whether the app can be added to people's accounts: if not, the commands
+        # are registered for servers only, so Discord doesn't refuse them.
+        cog.user_install_enabled = await user_install_enabled(bot)
+        if not cog.user_install_enabled:
+            for command in bot.pending_application_commands:
+                if command.integration_types:
+                    command.integration_types = command.integration_types - {discord.IntegrationType.user_install}
+        await bot.sync_commands()
 
     @bot.event
     async def on_ready():
+        app_id = bot.application_id or bot.user.id
         log.info("Logged in as %s in %d server(s)", bot.user, len(bot.guilds))
-        log.info(
-            "Invite link: %s",
-            discord.utils.oauth_url(bot.user.id, permissions=INVITE_PERMISSIONS,
-                                    scopes=("bot", "applications.commands")),
-        )
+        log.info("Add Ben to a server: %s", server_invite_url(app_id))
+        if cog.user_install_enabled:
+            log.info("Add Ben to your account (DMs with friends): %s", user_install_url(app_id))
+        else:
+            log.warning(
+                "Ben can't be used in DMs with friends yet. In the developer portal, open your app -> "
+                "Installation -> Installation Contexts and tick \"User Install\", then restart Ben."
+            )
+        if config.dev_guild_id:
+            log.warning("DEV_GUILD_ID is set, so the commands only exist in that server: they don't show up "
+                        "in DMs. Leave DEV_GUILD_ID empty when running for real.")
         # After a restart Ben may still be sitting in a channel: pick the call back up quietly
         for guild in bot.guilds:
             channel = guild.me.voice.channel if guild.me and guild.me.voice else None
