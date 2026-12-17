@@ -16,6 +16,7 @@ from pathlib import Path
 import discord
 from discord.ext import commands
 
+from . import playback
 from .ben_grammar import guess as meant_for_ben
 from .call import CallManager
 from .guild_settings import STRICTNESS, WAKE_MODES, GuildSettings, SettingsStore
@@ -211,7 +212,7 @@ class BenCommands(commands.Cog):
         call = self.calls.get(ctx.guild_id)
         if call is None:
             if ctx.guild.voice_client:  # Ben is in a channel we lost track of
-                await ctx.guild.voice_client.disconnect(force=True)
+                await playback.disconnect(ctx.guild.voice_client)
                 await ctx.respond("☎️ Ben hung up.", ephemeral=True)
             else:
                 await ctx.respond("Ben isn't on a call.", ephemeral=True)

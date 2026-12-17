@@ -64,31 +64,28 @@ class Revenge:
     async def _after_leaving(self, guild: discord.Guild, channel) -> None:
         try:
             call = self.calls.calls.get(guild.id)
-            # Look up who did it right away, while waiting to see if py-cord rejoins by itself
-            # (it sometimes does even after a real kick, so being back proves nothing).
-            who = None
-            if audit.can_read(guild):
-                who = asyncio.create_task(self.audit.who(guild, discord.AuditLogAction.member_disconnect))
+            started = time.monotonic()
+            # First: did someone kick him? Then there's nothing to wait for. (py-cord sometimes
+            # pulls him back in even after a real kick, so being back proves nothing.)
+            can_tell = audit.can_read(guild)
+            culprit_id = None
+            if can_tell:
+                culprit_id = await self.audit.who(guild, discord.AuditLogAction.member_disconnect)
             back = False
-            waited = 0.0
-            while waited < RECONNECT_GRACE:
-                await asyncio.sleep(0.25)
-                waited += 0.25
-                if guild.me.voice is not None and guild.me.voice.channel is not None:
-                    back = True
-                    break
-            culprit_id = await who if who is not None else None
+            if culprit_id is None:
+                # Nobody did (or he can't tell): give py-cord the rest of the grace to rejoin
+                back = await self._wait_until_back(guild, RECONNECT_GRACE - (time.monotonic() - started))
 
             if call is None or self.calls.calls.get(guild.id) is not call:
                 return  # a new call started meanwhile (/call, or Ben walking back after a drag)
-            if culprit_id is None and (back or who is not None):
+            if culprit_id is None and (back or can_tell):
                 if back:
                     log.info("Ben's voice connection in %s dropped and came back by itself", guild.name)
                     return
                 await self.calls.end(guild.id, play_sound=False)
                 await self._rejoin_quietly(guild, channel)
                 return
-            if who is None:
+            if not can_tell:
                 log.warning("Someone kicked Ben out of a call in %s. Give him \"View Audit Log\" so he knows who.",
                             guild.name)
             # Kicked. Even if py-cord pulled him back in, start fresh: that connection is suspect.
@@ -97,8 +94,18 @@ class Revenge:
         except Exception:
             log.exception("Ben couldn't come back to %s", guild.name)
 
-    async def _come_back(self, guild: discord.Guild, channel, culprit_id: int | None) -> None:
+    @staticmethod
+    async def _wait_until_back(guild: discord.Guild, seconds: float) -> bool:
+        """Is Ben back in a voice channel within `seconds`?"""
+        deadline = time.monotonic() + max(seconds, 0.0)
+        while True:
+            if guild.me.voice is not None and guild.me.voice.channel is not None:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(0.25)
 
+    async def _come_back(self, guild: discord.Guild, channel, culprit_id: int | None) -> None:
         channel = guild.get_channel(channel.id)  # gone if the channel was deleted
         if channel is None or not any(not m.bot for m in channel.members):
             return

@@ -93,10 +93,7 @@ class Call:
         if play_sound and self.vc.is_connected():
             async with self._talk_lock:
                 await playback.play(self.vc, self.sounds.hang_up())
-        try:
-            await self.vc.disconnect(force=True)
-        except Exception:
-            pass
+        await playback.disconnect(self.vc)
 
     # ───────── listening ─────────
     def start_listening(self) -> None:
@@ -218,10 +215,7 @@ class CallManager:
 
         vc = guild.voice_client
         if vc is not None:  # leftover/ghost connection
-            try:
-                await vc.disconnect(force=True)
-            except Exception:
-                pass
+            await playback.disconnect(vc)
 
         vc = await channel.connect(reconnect=True, timeout=20)
         if isinstance(channel, discord.StageChannel):

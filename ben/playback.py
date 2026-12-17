@@ -43,6 +43,28 @@ async def become_speaker(guild: discord.Guild) -> bool:
     return False
 
 
+async def disconnect(vc: discord.VoiceClient) -> None:
+    """Leave voice without stalling.
+
+    py-cord's disconnect() waits until Discord confirms Ben left, for as long as the connect
+    timeout (20 s). When Ben is already out of voice (kicked, connection lost) that
+    confirmation never comes, so it would always sit out the full 20 s. Then only the
+    connection is closed, and otherwise the wait is capped.
+    """
+    me = vc.guild.me
+    in_voice = me is not None and me.voice is not None and me.voice.channel is not None
+    try:
+        if in_voice:
+            await asyncio.wait_for(vc.disconnect(force=True), timeout=3)
+        else:
+            vc.stop()
+            await vc._connection.disconnect(force=True, wait=False)
+    except Exception:
+        log.debug("Ignoring a problem while leaving voice", exc_info=True)
+    finally:
+        vc.cleanup()  # forget the connection, so Ben can connect again right away
+
+
 async def play(vc: discord.VoiceClient, path: Path | None) -> None:
     """Play one file and wait until it is done."""
     if path is None or not vc.is_connected():
