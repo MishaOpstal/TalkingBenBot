@@ -56,22 +56,34 @@ class Revenge:
         recent.append(now)
         return delay
 
-    async def _connect(self, guild: discord.Guild, channel_id: int, *, why: str, first_delay: float = 0.0,
+    @staticmethod
+    def _where_to(guild: discord.Guild, channel_ids: list[int]):
+        """The first of these channels that still exists, has people in it and that Ben may
+        join and talk in, or None."""
+        for channel_id in channel_ids:
+            channel = guild.get_channel(channel_id)
+            if channel is None or not people.has_people(channel):
+                continue
+            perms = channel.permissions_for(guild.me)
+            if perms.connect and perms.speak:
+                return channel
+        return None
+
+    async def _connect(self, guild: discord.Guild, channel_ids: list[int], *, why: str, first_delay: float = 0.0,
                        retry_delays: tuple[float, ...] = RETRY_DELAYS):
-        """Get Ben into the channel, retrying (with growing waits) until it works.
-        Gives up only when there's no point anymore: the channel is gone or empty, Ben may
-        not join it, or someone already started a call. Returns the new call or None."""
+        """Get Ben into the first of these channels with people in it, retrying (with
+        growing waits) until it works. Gives up only when there's no point anymore: none
+        has people in it (or Ben may not join it), or someone already started a call.
+        Returns the new call or None."""
         attempt = 0
         delay = first_delay
         while True:
             if delay:
                 log.info("Waiting %.0f s before getting back into the call in %s", delay, guild.name)
                 await asyncio.sleep(delay)
-            channel = guild.get_channel(channel_id)
-            if channel is None or not people.has_people(channel):
-                return None
-            perms = channel.permissions_for(guild.me)
-            if not (perms.connect and perms.speak):
+            channel = self._where_to(guild, channel_ids)
+            if channel is None:
+                log.info("Nobody left to come back to in %s", guild.name)
                 return None
             async with self.calls.lock(guild.id):
                 if self.calls.get(guild.id) is not None:
@@ -84,15 +96,17 @@ class Revenge:
             attempt += 1
             delay = retry_delays[min(attempt, len(retry_delays) - 1)] or 1.0
 
-    def left_voice(self, guild: discord.Guild, channel: discord.abc.Connectable) -> None:
+    def left_voice(self, guild: discord.Guild, channel: discord.abc.Connectable, also=None) -> None:
         """Ben dropped out of voice during a call without hanging up. Called from
-        on_voice_state_update."""
+        on_voice_state_update. `also`: another channel he can come back to when nobody's in
+        `channel` (where he was just dragged away from)."""
         self.audit.something_happened(guild)
-        task = asyncio.create_task(self._after_leaving(guild, channel), name=f"ben-revenge-{guild.id}")
+        channels = [channel.id] + ([also.id] if also is not None and also.id != channel.id else [])
+        task = asyncio.create_task(self._after_leaving(guild, channels), name=f"ben-revenge-{guild.id}")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _after_leaving(self, guild: discord.Guild, channel) -> None:
+    async def _after_leaving(self, guild: discord.Guild, channels: list[int]) -> None:
         try:
             call = self.calls.calls.get(guild.id)
             started = time.monotonic()
@@ -114,14 +128,14 @@ class Revenge:
                     log.info("Ben's voice connection in %s dropped and came back by itself", guild.name)
                     return
                 await self.calls.end(guild.id, play_sound=False)
-                await self._rejoin_quietly(guild, channel)
+                await self._rejoin_quietly(guild, channels)
                 return
             if not can_tell:
                 log.warning("Someone kicked Ben out of a call in %s. Give him \"View Audit Log\" so he knows who.",
                             guild.name)
             # Kicked. Even if py-cord pulled him back in, start fresh: that connection is suspect.
             await self.calls.end(guild.id, play_sound=False)
-            await self._come_back(guild, channel, culprit_id)
+            await self._come_back(guild, channels, culprit_id)
         except Exception:
             log.exception("Ben couldn't come back to %s", guild.name)
 
@@ -141,17 +155,21 @@ class Revenge:
         like after a kick. Called from /hangup."""
         await asyncio.sleep(delay)
         try:
-            await self._come_back(guild, channel, culprit_id, what="hung up on Ben")
+            await self._come_back(guild, [channel.id], culprit_id, what="hung up on Ben")
         except Exception:
             log.exception("Ben couldn't call back in %s", guild.name)
 
-    async def _come_back(self, guild: discord.Guild, channel, culprit_id: int | None,
+    async def _come_back(self, guild: discord.Guild, channel_ids: list[int], culprit_id: int | None,
                          what: str = "kicked Ben out of the call") -> None:
-        call = await self._connect(guild, channel.id, why=f"Kicked out by {culprit_id}, coming back",
+        # Back where he was, or else where he was dragged from, or else wherever the culprit is
+        culprit_channel = people.voice_channel_of(guild, culprit_id) if culprit_id is not None else None
+        if culprit_channel is not None and culprit_channel.id not in channel_ids:
+            channel_ids = [*channel_ids, culprit_channel.id]
+        call = await self._connect(guild, channel_ids, why=f"Kicked out by {culprit_id}, coming back",
                                    retry_delays=KICK_RETRY_DELAYS)
         if call is None:
             return
-        channel = call.current_channel() or channel
+        channel = call.current_channel()
 
         kicked = False
         if self.calls.mood_for(guild.id, culprit_id) == "good":
@@ -172,9 +190,9 @@ class Revenge:
                 await playback.play(call.vc, self.sounds.find("argh") or self.sounds.find("no"))
         await self._announce(channel, culprit_id, kicked, what=what)
 
-    async def _rejoin_quietly(self, guild: discord.Guild, channel) -> None:
+    async def _rejoin_quietly(self, guild: discord.Guild, channel_ids: list[int]) -> None:
         """Ben lost the connection, nobody kicked him: just get back in."""
-        await self._connect(guild, channel.id, why="Lost the connection (nobody kicked him), rejoining",
+        await self._connect(guild, channel_ids, why="Lost the connection (nobody kicked him), rejoining",
                             first_delay=self._rejoin_delay(guild.id))
 
     @staticmethod
@@ -197,7 +215,7 @@ class Revenge:
     async def _announce(channel, culprit_id: int | None, kicked: bool, laughing: bool = False,
                         what: str = "kicked Ben out of the call") -> None:
         """A line in the voice channel's own chat, if Ben may write there."""
-        if not channel.permissions_for(channel.guild.me).send_messages:
+        if channel is None or not channel.permissions_for(channel.guild.me).send_messages:
             return
         who = f"<@{culprit_id}>" if culprit_id else "Someone"
         text = f"📞 {who} {what}. Ben came back. "

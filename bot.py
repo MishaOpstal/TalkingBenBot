@@ -177,8 +177,9 @@ def main() -> int:
                 # Ben dropped out of voice while he didn't hang up himself: kicked, channel
                 # deleted, or py-cord reconnecting. revenge waits a moment to see which, then
                 # ends the call, comes back for whoever kicked him, or quietly rejoins.
+                dragged_from = drags.ben_left(guild)  # disconnected right after a drag?
                 if before.channel is not None:
-                    revenge.left_voice(guild, before.channel)
+                    revenge.left_voice(guild, before.channel, also=dragged_from)
                 else:
                     await calls.end(guild.id, play_sound=False)
             elif (

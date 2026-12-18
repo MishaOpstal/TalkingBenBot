@@ -103,6 +103,17 @@ class Drags:
         self._pending[guild.id] = drag
         drag.task = self._spawn(self._judge(guild, drag), f"ben-drag-{guild.id}")
 
+    def ben_left(self, guild: discord.Guild):
+        """Ben dropped out of voice. If he was still deciding about a drag, stop that, and
+        return the channel he was dragged away from (revenge.py comes back there if nobody
+        is where he dropped out)."""
+        drag = self._pending.pop(guild.id, None)
+        if drag is None:
+            return None
+        if drag.task is not None:
+            drag.task.cancel()
+        return drag.home
+
     def member_moved(self, member: discord.Member, before, after) -> None:
         """Someone else's voice channel changed."""
         if member.bot or after is None or before == after:
