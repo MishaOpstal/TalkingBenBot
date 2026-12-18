@@ -18,6 +18,7 @@ from ben.friends import ensure_role, role_on_top
 from ben.dropin import DropIns
 from ben.guild_settings import SettingsStore, UserSettings
 from ben.invite import server_invite_url, user_install_url
+from ben.logs import install as install_log_filter
 from ben.mood import Moods
 from ben.muting import Muting
 from ben.playback import become_speaker
@@ -67,8 +68,12 @@ def main() -> int:
         datefmt="%H:%M:%S",
     )
     logging.getLogger("discord").setLevel(max(logging.WARNING, logging.getLevelName(config.log_level)))
-    # py-cord's voice connection logs (reconnects, moves) help explain odd voice behaviour
+    # py-cord's voice connection logs (reconnects, moves) help explain odd voice behaviour,
+    # minus the harmless tracebacks it prints during reconnects (ben/logs.py)
     logging.getLogger("discord.voice").setLevel(config.log_level)
+    for name in ("discord.player", "discord.opus"):
+        logging.getLogger(name).setLevel(config.log_level)
+    install_log_filter(config.log_level)
 
     try:
         load_opus()
