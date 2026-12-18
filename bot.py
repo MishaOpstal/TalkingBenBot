@@ -19,6 +19,7 @@ from ben.dropin import DropIns
 from ben.guild_settings import SettingsStore, UserSettings
 from ben.invite import server_invite_url, user_install_url
 from ben.mood import Moods
+from ben.muting import Muting
 from ben.playback import become_speaker
 from ben.revenge import Revenge
 from ben.sounds import Sounds
@@ -85,6 +86,7 @@ def main() -> int:
     audit_log = AuditWatcher()
     revenge = Revenge(calls, sounds, audit_log)  # kicked out of a call
     drags = Drags(calls, sounds, audit_log)  # dragged to another channel
+    muting = Muting(calls, sounds)  # server-muted or server-deafened
     calls.special_answer = drags.special_answer
 
     intents = discord.Intents.default()  # guilds, voice states, messages; no privileged intents needed
@@ -163,6 +165,7 @@ def main() -> int:
         registered = calls.calls.get(guild.id)  # also while its connection is reconnecting
 
         if member.id == bot.user.id:
+            muting.ben_changed(guild, before, after)
             if before.channel is None and after.channel is not None:
                 audit_log.remember_soon(guild)  # who kicked/dragged whom so far, to compare with later
                 calls.watch_empty(guild.id)
@@ -195,6 +198,8 @@ def main() -> int:
             if after.channel == ben_channel and not member.bot:
                 registered.someone_joined()  # give their client a second to connect before Ben talks
         drags.member_moved(member, before.channel, after.channel)
+        if before.channel is None and after.channel is not None:
+            muting.member_joined_voice(member)  # lift a payback mute they left with
         if before.channel != after.channel:  # how long each channel's call has been going
             drop_ins.lengths.update(before.channel)
             drop_ins.lengths.update(after.channel)
