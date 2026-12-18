@@ -14,7 +14,7 @@ from ben.call import CallManager
 from ben.commands import BenCommands
 from ben.config import ConfigError, load_config
 from ben.drags import Drags
-from ben.friends import ensure_role
+from ben.friends import ensure_role, role_on_top
 from ben.dropin import DropIns
 from ben.guild_settings import SettingsStore, UserSettings
 from ben.invite import server_invite_url, user_install_url
@@ -131,6 +131,10 @@ def main() -> int:
         moods.start()
         for guild in bot.guilds:  # the Friend of Ben role (friends can always /hangup)
             await ensure_role(guild, store)
+            if not role_on_top(guild):
+                log.warning("In %s, Ben's role \"%s\" isn't at the top of the role list: lower roles can kick "
+                            "or ban him from the server. The owner can drag it to the top in Server Settings -> Roles.",
+                            guild.name, guild.me.top_role.name)
         log.info("Add Ben to a server: %s", server_invite_url(app_id))
         if cog.user_install_enabled:
             log.info("Add Ben to your account (DMs with friends): %s", user_install_url(app_id))

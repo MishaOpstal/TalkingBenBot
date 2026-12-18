@@ -20,7 +20,7 @@ from discord.ext import commands
 from . import people, playback
 from .ben_grammar import guess as meant_for_ben
 from .call import IGNORED, CallManager
-from .friends import ROLE_NAME as FRIEND_ROLE, is_friend
+from .friends import ROLE_NAME as FRIEND_ROLE, is_friend, role_on_top
 from .mood import LONG_TEXT
 from .guild_settings import STRICTNESS, WAKE_MODES, GuildSettings, SettingsStore
 from .invite import (CALL_REQUIRED, CHAT_REQUIRED, link_view, missing, missing_permissions_message,
@@ -121,6 +121,13 @@ def settings_embed(s: GuildSettings, guild: discord.Guild) -> discord.Embed:
         + "\n`/mood swings:`",
         inline=False,
     )
+    if getattr(guild, "me", None) is not None and not role_on_top(guild):
+        e.add_field(
+            name="⚠️ Ben's role isn't at the top",
+            value=f"Drag **{guild.me.top_role.name}** to the top in Server Settings → Roles, so lower roles "
+            "can't kick or ban Ben from the server. Ben can't move his own role: the owner has to.",
+            inline=False,
+        )
     e.set_footer(text=guild.name)
     return e
 

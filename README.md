@@ -64,6 +64,8 @@ Ben hangs up by himself once nobody has been in his channel for 2 minutes (anyon
 
 `/mood` shows his mood and `/mood set:` changes it until his next swing: in a server only Friends of Ben can, unless they open it up with `/mood who_can_set:everyone`; in DMs you always can. `/mood swings:False` turns mood swings off (a server needs Manage Server; in DMs it's your own setting).
 
+**Put Ben's role at the top** of Server Settings → Roles (only the owner, or someone above it, can drag it there; Ben can't move his own role). Then nobody with a lower role can kick or ban him from the server. Ben warns in the log and in `/settings show` when it isn't. Role order doesn't protect anyone in voice, though: disconnecting, moving or server-muting him only needs the permission, which is why he fights back instead.
+
 **Don't mute Ben either.** Server-mute or server-deafen him and he undoes it right away, says "No", looks up who did it in the audit log and does the same to them for a minute (two in a bad mood; in a good mood he just laughs it off). Needs **Mute Members** and **Deafen Members**.
 
 **Dragging Ben to another channel** is fine if someone is there, or joins within 5 seconds: "Uhh". Leave him alone there for 5 seconds and he walks back to where he was: "Hmm". Do that 3 times in a row (each drag less than a minute after your last), and on the 3rd he goes "Argh" and drags *you* into that empty channel. Come back and he sends you off again ("Argh"), twice. The 3rd time you come back he gives up with a "Hehehe"... but the next thing he answers you is "Nananana". He keeps count per person, and like kicking, he needs **View Audit Log** to know who dragged him (without it he just walks back with a "Hmm").

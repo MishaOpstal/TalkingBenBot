@@ -46,6 +46,18 @@ async def ensure_role(guild: discord.Guild, store: SettingsStore) -> discord.Rol
     return role
 
 
+def role_on_top(guild: discord.Guild) -> bool:
+    """Is Ben's own role the highest one in the server? Only then can nobody with a lower
+    role kick or ban him from the server (role order doesn't cover voice: disconnecting,
+    moving or muting him there only needs the permission). Ben can't move his own role up:
+    someone above it (the owner) has to drag it to the top in Server Settings -> Roles."""
+    me = guild.me
+    if me is None:
+        return True
+    highest = max(guild.roles, key=lambda r: r.position, default=None)
+    return highest is None or me.top_role.position >= highest.position
+
+
 def is_friend(member, store: SettingsStore) -> bool:
     """Does this member have the Friend of Ben role?"""
     if not isinstance(member, discord.Member):
