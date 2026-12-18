@@ -209,6 +209,8 @@ class CallManager:
         self._empty_timers: dict[int, asyncio.Task] = {}
         self.last_ended: dict[int, float] = {}  # guild id -> when its last call ended (monotonic)
         self._revivals: set[asyncio.Task] = set()
+        # (guild, channel ids) -> None: gets Ben back in when he vanished (revenge.rescue_soon)
+        self.on_lost: Callable[[discord.Guild, list[int]], None] | None = None
         # Hooks, set in bot.py:
         # someone gets a different answer than usual (drags.py: "nananana")
         self.special_answer: SpecialAnswer = lambda guild_id, user_id: None
@@ -288,9 +290,12 @@ class CallManager:
                 me = call.vc.guild.me
                 channel = me.voice.channel if me is not None and me.voice is not None else None
                 if channel is None:
-                    log.info("Voice connection stuck in %s and Ben isn't in a channel: hanging up",
+                    log.info("Voice connection stuck in %s and Ben isn't in a channel: getting back in",
                              call.vc.guild.name)
+                    last = call.vc.channel
                     await self.end(guild_id, play_sound=False)
+                    if self.on_lost is not None and last is not None:
+                        self.on_lost(call.vc.guild, [last.id])
                     return
                 log.warning("Voice connection stuck in %s / %s, connecting again", call.vc.guild.name, channel.name)
                 await self.start(channel, ring=False)

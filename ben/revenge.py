@@ -150,6 +150,29 @@ class Revenge:
                 return False
             await asyncio.sleep(0.25)
 
+    async def rescue(self, guild: discord.Guild, channel_ids: list[int]) -> None:
+        """Getting Ben (back) into a call failed, or he vanished while no call was set up
+        (walking back after a drag, a stuck connection). Someone may have disconnected him
+        just then: if so, he comes back for them like after any kick; otherwise he just keeps
+        trying until he's back. Called from drags.py and CallManager."""
+        self.audit.something_happened(guild)
+        try:
+            culprit_id = None
+            if audit.can_read(guild):
+                culprit_id = await self.audit.who(guild, discord.AuditLogAction.member_disconnect)
+            if culprit_id is not None:
+                await self._come_back(guild, channel_ids, culprit_id)
+            else:
+                await self._connect(guild, channel_ids, why="Getting back into the call",
+                                    retry_delays=KICK_RETRY_DELAYS)
+        except Exception:
+            log.exception("Ben couldn't get back into the call in %s", guild.name)
+
+    def rescue_soon(self, guild: discord.Guild, channel_ids: list[int]) -> None:
+        task = asyncio.create_task(self.rescue(guild, channel_ids), name=f"ben-rescue-{guild.id}")
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
     async def call_back(self, guild: discord.Guild, channel, culprit_id: int, delay: float = 3.0) -> None:
         """Someone (not a friend) hung up on Ben: he pretends to go, then calls right back,
         like after a kick. Called from /hangup."""

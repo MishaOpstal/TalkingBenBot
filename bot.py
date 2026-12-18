@@ -87,6 +87,8 @@ def main() -> int:
     revenge = Revenge(calls, sounds, audit_log)  # kicked out of a call
     drags = Drags(calls, sounds, audit_log)  # dragged to another channel
     muting = Muting(calls, sounds)  # server-muted or server-deafened
+    drags.rescue = revenge.rescue  # walking back failed: maybe someone kicked him meanwhile
+    calls.on_lost = revenge.rescue_soon  # a stuck call found Ben gone
     calls.special_answer = drags.special_answer
 
     intents = discord.Intents.default()  # guilds, voice states, messages; no privileged intents needed

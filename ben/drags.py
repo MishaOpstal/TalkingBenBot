@@ -66,6 +66,8 @@ class Drags:
         self._banished: dict[tuple[int, int], Banished] = {}
         self._teased: set[tuple[int, int]] = set()  # (guild, user) whose next answer is "nananana"
         self._tasks: set[asyncio.Task] = set()
+        # (guild, channel ids) -> None: gets Ben back in when walking back failed (revenge.rescue)
+        self.rescue = None
 
     def _spawn(self, coro, name: str) -> asyncio.Task:
         task = asyncio.create_task(coro, name=name)
@@ -212,10 +214,20 @@ class Drags:
 
         # Walk back by hanging up here and joining there: a fresh connection, like /call.
         # (Moving the existing connection makes py-cord reconnect in ways that can lose him.)
+        failed = False
         async with self.calls.lock(guild.id):
             if self.calls.calls.get(guild.id) is not old_call:
                 return  # someone /call'ed or hung up on him meanwhile
-            call = await self.calls.start(home, ring=False)
+            try:
+                call = await self.calls.start(home, ring=False)
+            except Exception:
+                # e.g. someone disconnected him right while he was walking back
+                log.warning("Walking back to %s in %s failed", home.name, guild.name, exc_info=True)
+                failed = True
+        if failed:
+            if self.rescue is not None:
+                await self.rescue(guild, [home.id])
+            return
 
         if strikes < STRIKES_TO_BANISH:
             await call.say(self.sounds.find("hmm"))
