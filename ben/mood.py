@@ -11,9 +11,9 @@ calms down again at the next roll, and no mood lasts longer than 6 hours.
   - ask him too many questions in voice (4 to 6 within 4 minutes) and he says "No" and
     disconnects you, or moves you to a random other voice channel
 - good: he laughs more ("Hehehe", "Hohoho") and is far more forgiving: a quarter of the usual
-  chance to ignore a /call, three times the chance that a /hangup works, dragging him around
+  chance to ignore a /call, about twice the chance that a /hangup works, dragging him around
   doesn't count as a strike, and after a kick he comes back laughing instead of kicking you
-- bad also halves the chance that a /hangup works
+- bad also cuts the chance that a /hangup works to almost nothing (1% at the default)
 
 When his mood changes he says so in the chat of the voice channel he's in, and in the last
 text channel he answered in (if that was in the last 6 hours). Mood swings can be turned off
@@ -56,7 +56,7 @@ SEND_AWAY = 0.5  # when he snaps: chance he moves you to a random voice channel 
 
 # Good mood
 FORGIVING = 0.25  # the chance he ignores a /call shrinks to this share
-HANGUP_WORKS = {GOOD: 3.0, BAD: 0.5}  # the chance a /hangup works (non-friends) times this
+HANGUP_WORKS = {GOOD: 67 / 33, BAD: 1 / 33}  # the chance a /hangup works (non-friends) times this: 33% -> 67% / 1%
 
 MESSAGES = {
     GOOD: "😄 Ben is in a good mood. Expect more \"Yes\".",

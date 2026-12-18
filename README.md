@@ -31,7 +31,7 @@ The speech model (~40 MB) downloads by itself the first time.
 | `/settings answer-delay` | Manage Server | Seconds of silence before he answers (default 0.8) |
 | `/settings answers` | Manage Server | Chances for yes / no / yapping (default 40 / 40 / 20) |
 | `/settings chat` | Manage Server | Text chat answers on/off |
-| `/settings phone` | Manage Server | % chance he ignores a `/call` (default 5), and % chance `/hangup` works for people without the Friend of Ben role (default 10) |
+| `/settings phone` | Manage Server | % chance he ignores a `/call` (default 5), and % chance `/hangup` works for people without the Friend of Ben role (default 33) |
 | `/settings on-his-own` | Manage Server | % chance every 10 minutes that he calls into a voice channel by himself (default 5, about once every 3 hours) and that he gets bored and hangs up (default 2). 0 = never |
 | `/settings reset` | Manage Server | Back to defaults |
 
@@ -51,7 +51,7 @@ In text chat Ben answers when you @mention him, reply to one of his messages, or
 
 Ben hangs up by himself once nobody has been in his channel for 2 minutes (anyone joining in time keeps him there), and picks the call back up by himself after a restart.
 
-**Hanging up on Ben is a gamble.** Ben makes a **Friend of Ben** role in every server (needs **Manage Roles**); admins hand it out, and friends can always `/hangup`. For anyone else `/hangup` works only 10% of the time (`/settings phone hangups:`; three times that in a good mood, half in a bad one). The rest of the time he either refuses, says "No" and disconnects you, or hangs up and calls right back a few seconds later to say "No" and disconnect you anyway.
+**Hanging up on Ben is a gamble.** Ben makes a **Friend of Ben** role in every server (needs **Manage Roles**); admins hand it out, and friends can always `/hangup`. For anyone else `/hangup` works 33% of the time (`/settings phone hangups:`), 67% when he's in a good mood and only 1% in a bad one. The rest of the time he either refuses, says "No" and disconnects you, or hangs up and calls right back a few seconds later to say "No" and disconnect you anyway.
 
 **Don't kick Ben out of a call.** If someone disconnects him, he calls right back (ring, pick up), says "No" instead of "Ben" and kicks them out of the call. Already gone, or fled while he said no? Then it's "Argh". He finds out who did it from the audit log, so he needs **View Audit Log** (without it he still comes back, but just goes "Argh"), and **Move Members** to kick. He always comes back, however often you kick him; only `/hangup` (if he lets you) or 2 minutes without anyone in the call make him leave. If he just lost the connection (nobody kicked him), he quietly rejoins instead, waiting a little longer each time if it keeps happening.
 
@@ -59,7 +59,7 @@ Ben hangs up by himself once nobody has been in his channel for 2 minutes (anyon
 
 **Ben has moods.** Every 1 to 3 hours his mood can swing, per server and per person for DMs, and he says so in the voice channel's chat and the last text channel he answered in. Moods calm down again after a while (2 to 3 hours on average).
 
-- 😄 **Good**: more "Yes", "Hehehe" and "Hohoho". He's forgiving: far less likely to ignore a `/call`, three times as likely to let a `/hangup` work, dragging him around doesn't count against you, and after a kick he comes back laughing.
+- 😄 **Good**: more "Yes", "Hehehe" and "Hohoho". He's forgiving: far less likely to ignore a `/call`, more likely to let a `/hangup` work, dragging him around doesn't count against you, and after a kick he comes back laughing.
 - 😠 **Bad**: more "No", "Argh" and "Nananana". Long questions (over 80 characters, or 6 seconds of talking) may get you ignored, a "No" or a "Nananana". Ask him 4 to 6 questions in voice within 4 minutes and he says "No" and disconnects you, or throws you into a random other voice channel.
 
 `/mood` shows his mood and `/mood set:` changes it until his next swing: in a server only Friends of Ben can, unless they open it up with `/mood who_can_set:everyone`; in DMs you always can. `/mood swings:False` turns mood swings off (a server needs Manage Server; in DMs it's your own setting).

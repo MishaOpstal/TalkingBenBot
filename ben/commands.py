@@ -102,7 +102,7 @@ def settings_embed(s: GuildSettings, guild: discord.Guild) -> discord.Embed:
     e.add_field(
         name="📵 Moody phone",
         value=f"Ignores a `/call`: **{s.ignore_call_chance}%** · "
-        f"`/hangup` works: **{s.hangup_works_chance}%** (**always** for the {FRIEND_ROLE} role)\n`/settings phone`",
+        f"`/hangup` works: **{s.hangup_success}%** (**always** for the {FRIEND_ROLE} role)\n`/settings phone`",
         inline=False,
     )
     drop_in = (f"**{s.drop_in_chance}%** every 10 min ({every_summary(s.drop_in_chance)} while people are in voice)"
@@ -179,7 +179,7 @@ class BenCommands(commands.Cog):
     def _hangup_gamble(self, ctx: discord.ApplicationContext) -> str:
         """For someone who isn't a Friend of Ben: "works", "refuses" (No + kick) or "fakes"
         (hangs up, then calls right back angry)."""
-        works = self._settings(ctx.guild_id).hangup_works_chance
+        works = self._settings(ctx.guild_id).hangup_success
         if self.moods is not None:
             works = self.moods.hangup_works(self._home(ctx.guild_id), ctx.author.id, works)
         if random.random() * 100 < works:
@@ -603,7 +603,7 @@ class BenCommands(commands.Cog):
     @discord.option("ignore_calls", int, description="% chance Ben doesn't pick up a /call (default 5)",
                     min_value=0, max_value=100, required=False)
     @discord.option("hangups", int,
-                    description=f"% chance /hangup works for people without the {FRIEND_ROLE} role (default 10)",
+                    description=f"% chance /hangup works for people without the {FRIEND_ROLE} role (default 33)",
                     min_value=0, max_value=100, required=False)
     async def settings_phone(self, ctx: discord.ApplicationContext,
                              ignore_calls: int | None = None, hangups: int | None = None):
@@ -611,11 +611,11 @@ class BenCommands(commands.Cog):
         if ignore_calls is not None:
             changes["ignore_call_chance"] = ignore_calls
         if hangups is not None:
-            changes["hangup_works_chance"] = hangups
+            changes["hangup_success"] = hangups
         s = self.store.update(ctx.guild_id, **changes) if changes else self.store.get(ctx.guild_id)
         await self._show(ctx, s, "✅ Updated.")
         lacking = [p for p in ("move_members", "manage_roles") if not getattr(ctx.guild.me.guild_permissions, p)]
-        if s.hangup_works_chance < 100 and lacking:
+        if s.hangup_success < 100 and lacking:
             await self._tell_missing(ctx, lacking, what="kick people who hang up on him, or make the "
                                      f"{FRIEND_ROLE} role")
 

@@ -42,9 +42,11 @@ class GuildSettings:
     chat: bool = True
     # Percent chance Ben doesn't pick up when you /call him.
     ignore_call_chance: int = 5
-    # Percent chance /hangup works for people without the Friend of Ben role (friends.py).
-    # Otherwise he refuses (says "no" and kicks you from voice) or fakes it and calls right back.
-    hangup_works_chance: int = 10
+    # Percent chance /hangup works for people without the Friend of Ben role (friends.py), in a
+    # neutral mood (good: 67%, bad: 1% at the default, see mood.py). Otherwise he refuses (says "no" and
+    # kicks you from voice) or fakes it and calls right back.
+    # (Was hangup_works_chance, default 10: renamed so saved old values don't stick.)
+    hangup_success: int = 33
     # The Friend of Ben role Ben made in this server (friends.py)
     friend_role_id: int | None = None
     # Percent chance, every 10 minutes, that Ben calls into a voice channel with people in it
