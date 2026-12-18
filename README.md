@@ -60,9 +60,9 @@ Ben hangs up by himself once nobody has been in his channel for 2 minutes (anyon
 **Ben has moods.** Every 1 to 3 hours his mood can swing, per server and per person for DMs, and he says so in the voice channel's chat and the last text channel he answered in. Moods calm down again after a while (2 to 3 hours on average).
 
 - 😄 **Good**: more "Yes", "Hehehe" and "Hohoho". He's forgiving: far less likely to ignore a `/call`, more likely to let a `/hangup` work, dragging him around doesn't count against you, and after a kick he comes back laughing.
-- 😠 **Bad**: more "No", "Argh" and "Nananana". Long questions (over 80 characters, or 6 seconds of talking) may get you ignored, a "No" or a "Nananana". Ask him 4 to 6 questions in voice within 4 minutes and he says "No" and disconnects you, or throws you into a random other voice channel.
+- 😠 **Bad**: more "No", "Argh" and "Nananana". Long questions (over 80 characters, or 6 seconds of talking) may get you ignored, a "No" or a "Nananana". Ask him 2 to 4 questions within 4 minutes (voice, `/ask` and chat all count) and he's done with you: "Nananana", and he disconnects you or throws you into a random other voice channel (or just "Nananana" if you're not in his call).
 
-`/mood` shows his mood and `/mood set:` changes it until his next swing: in a server only Friends of Ben can, unless they open it up with `/mood who_can_set:everyone`; in DMs you always can. `/mood swings:False` turns mood swings off (a server needs Manage Server; in DMs it's your own setting).
+`/mood` shows his mood and `/mood set:` changes it until his next swing (he announces it like a swing of his own, without saying who did it): in a server only Friends of Ben can, unless they open it up with `/mood who_can_set:everyone`; in DMs you always can. `/mood swings:False` turns mood swings off (a server needs Manage Server; in DMs it's your own setting).
 
 **Put Ben's role at the top** of Server Settings → Roles (only the owner, or someone above it, can drag it there; Ben can't move his own role). Then nobody with a lower role can kick or ban him from the server. Ben warns in the log and in `/settings show` when it isn't. Role order doesn't protect anyone in voice, though: disconnecting, moving or server-muting him only needs the permission, which is why he fights back instead.
 

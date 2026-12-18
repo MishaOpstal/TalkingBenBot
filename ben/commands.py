@@ -362,6 +362,11 @@ class BenCommands(commands.Cog):
     async def ask(self, ctx: discord.ApplicationContext, question: str):
         in_bot_dm = ctx.interaction.context == Ctx.bot_dm
         self._answered(ctx.guild_id, ctx.author.id, ctx.channel_id, in_bot_dm)
+        if self.moods is not None and await self.moods.text_question(self._home(ctx.guild_id), ctx.author.id):
+            who = "" if in_bot_dm else f"{ctx.author.mention}: "
+            await ctx.respond(embed=self._embed(f"{who}**{question}**\n\n🙉 *Nananana.* Ben is done with your "
+                                                "questions.", RED))
+            return
         picked = self.calls.pick_answer(self._home(ctx.guild_id), ctx.author.id, self._settings(ctx.guild_id),
                                         long=len(question) > LONG_TEXT)
         if picked is None:
@@ -459,6 +464,12 @@ class BenCommands(commands.Cog):
 
         guild_id = message.guild.id if message.guild else None
         self._answered(guild_id, message.author.id, message.channel.id, in_bot_dm=message.guild is None)
+        if self.moods is not None and await self.moods.text_question(guild_id, message.author.id):
+            try:
+                await message.reply("🙉 *Nananana.*", mention_author=False)
+            except discord.Forbidden:
+                await message.channel.send("🙉 *Nananana.*")
+            return
         picked = self.calls.pick_answer(guild_id, message.author.id, s,
                                         long=len(message.content or "") > LONG_TEXT)
         if picked is None:

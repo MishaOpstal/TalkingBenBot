@@ -8,8 +8,9 @@ calms down again at the next roll, and no mood lasts longer than 6 hours.
 - bad:  the other way round, and he's short-tempered:
   - a long request (long /ask or chat message, or a long question in voice) may annoy him:
     he ignores you (and says so), says "No" or says "Nananana"
-  - ask him too many questions in voice (4 to 6 within 4 minutes) and he says "No" and
-    disconnects you, or moves you to a random other voice channel
+  - ask him too many questions (2 to 4 within 4 minutes; voice, /ask or chat) and he's done
+    with you: "Nananana", and he disconnects you or moves you to a random other voice channel
+    (just "Nananana" if you're not in his call)
 - good: he laughs more ("Hehehe", "Hohoho") and is far more forgiving: a quarter of the usual
   chance to ignore a /call, about twice the chance that a /hangup works, dragging him around
   doesn't count as a strike, and after a kick he comes back laughing instead of kicking you
@@ -51,7 +52,7 @@ LONG_VOICE = 6.0  # seconds of talking
 ANNOYED_BY_LONG = 0.6  # chance a long request annoys him
 ANNOYED_REACTIONS = (IGNORED, "no", "nananana")
 QUESTION_WINDOW = 4 * 60  # seconds
-TOO_MANY_QUESTIONS = (4, 6)  # he snaps at a random count in this range per window
+TOO_MANY_QUESTIONS = (2, 4)  # he snaps at a random count in this range per window (voice, /ask and chat)
 SEND_AWAY = 0.5  # when he snaps: chance he moves you to a random voice channel instead of disconnecting
 
 # Good mood
@@ -115,6 +116,7 @@ class Moods:
         self.rng = rng
         self.places: dict[Key, Place] = {}
         self._questions: dict[tuple[Key, int], Questions] = {}
+        self._busy: set[asyncio.Task] = set()
         self._task: asyncio.Task | None = None
 
     # ───────── state ─────────
@@ -157,7 +159,7 @@ class Moods:
         log.info("Ben's mood for %s set to %s by %s", key, mood, user_id)
         place.mood, place.since = mood, now
         place.next_roll = now + self.rng.uniform(*ROLL_EVERY)  # give it a while before the next swing
-        await self.announce(key, mood, by=user_id if key[0] == "guild" else None)
+        await self.announce(key, mood)  # just like a swing of his own: nobody needs to know
         return True
 
     def answered_in(self, guild_id: int | None, user_id: int | None, channel_id: int | None) -> None:
@@ -180,36 +182,59 @@ class Moods:
         return self.rng.choice(ANNOYED_REACTIONS)
 
     def _too_many_questions(self, key: Key, user_id: int) -> bool:
-        """Count a voice question; True when this one is one too many (bad mood only)."""
+        """Count a question (voice, /ask or chat); True when this one is one too many (bad mood only)."""
         now = time.monotonic()
         q = self._questions.get((key, user_id))
         if q is None or now - q.started > QUESTION_WINDOW:
             q = self._questions[key, user_id] = Questions(started=now, limit=self.rng.randint(*TOO_MANY_QUESTIONS))
         q.count += 1
-        if q.count >= q.limit and self.mood(key[1], user_id) == BAD:
+        if q.count >= q.limit and self.enabled(key) and self._place(key).mood == BAD:
             del self._questions[key, user_id]
             return True
         return False
+
+    async def _done_with(self, call: Call, user_id: int) -> bool:
+        """Ben has had it with this person's questions: "Nananana", then out they go (if
+        they're in his call). Returns True if they were in his call."""
+        guild = call.vc.guild
+        channel = call.current_channel()
+        if not people.is_in(channel, user_id):
+            return False
+        log.info("Ben is done with %s's questions in %s", user_id, guild.name)
+        await call.say(self.sounds.find("nananana") or self.sounds.find("no"))
+        member = await people.member(guild, user_id)
+        if member is not None and guild.me.guild_permissions.move_members:
+            away = self._somewhere_else(guild, member, channel) if self.rng.random() < SEND_AWAY else None
+            try:
+                await member.move_to(away, reason="Asked Talking Ben too many questions")
+                where = f" and sent them to {away.mention}" if away is not None else ". Bye"
+                await self._say(channel, f"😠 Ben got sick of <@{user_id}>'s questions{where}.")
+            except discord.HTTPException as exc:
+                log.info("Couldn't move %s: %s", user_id, exc)
+        return True
+
+    async def text_question(self, guild_id: int | None, user_id: int) -> bool:
+        """Someone asked Ben something in text (/ask or chat). True when he's done with
+        them: then don't answer, reply "Nananana" (and if they're in his call, out they go)."""
+        key = key_for(guild_id, user_id)
+        if key is None or not self._too_many_questions(key, user_id):
+            return False
+        call = self.calls.calls.get(guild_id) if guild_id is not None else None
+        if call is not None:
+            # in the background: the text reply shouldn't wait for him to finish talking
+            task = asyncio.create_task(self._done_with(call, user_id), name=f"ben-done-with-{user_id}")
+            self._busy.add(task)
+            task.add_done_callback(self._busy.discard)
+        else:
+            log.info("Ben is done with %s's questions (%s)", user_id, key)
+        return True
 
     async def voice_question(self, call: Call, user_id: int, seconds: float) -> bool:
         """Call.voice_hook: returns True if Ben's temper dealt with this question."""
         guild = call.vc.guild
         key = ("guild", guild.id)
-        if self._too_many_questions(key, user_id):
-            channel = call.current_channel()
-            if people.is_in(channel, user_id):
-                member = await people.member(guild, user_id)
-                log.info("Ben is fed up with %s's questions in %s", user_id, guild.name)
-                await call.say(self.sounds.find("no"))
-                if member is not None and guild.me.guild_permissions.move_members:
-                    away = self._somewhere_else(guild, member, channel) if self.rng.random() < SEND_AWAY else None
-                    try:
-                        await member.move_to(away, reason="Asked Talking Ben too many questions")
-                        where = f" and sent them to {away.mention}" if away is not None else ". Bye"
-                        await self._say(channel, f"😠 Ben got sick of <@{user_id}>'s questions{where}.")
-                    except discord.HTTPException as exc:
-                        log.info("Couldn't move %s: %s", user_id, exc)
-                return True
+        if self._too_many_questions(key, user_id) and await self._done_with(call, user_id):
+            return True
 
         reaction = self.annoyance(guild.id, user_id, seconds >= LONG_VOICE)
         if reaction == IGNORED:
@@ -277,8 +302,8 @@ class Moods:
         await self.announce(key, new)
         return new
 
-    async def announce(self, key: Key, mood: str, by: int | None = None) -> None:
-        text = MESSAGES[mood] + (f" (<@{by}> did that.)" if by is not None else "")
+    async def announce(self, key: Key, mood: str) -> None:
+        text = MESSAGES[mood]
         place = self._place(key)
         fresh = place.last_channel is not None and time.monotonic() - place.last_answered < ANNOUNCE_FRESH
         kind, id_ = key
