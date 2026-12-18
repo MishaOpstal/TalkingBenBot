@@ -63,6 +63,7 @@ class Call:
         self.on_stuck: Callable[[Call], None] | None = None
         self._talk_lock = asyncio.Lock()
         self._quiet_until = time.monotonic() + JOIN_SETTLE_SECONDS  # Ben himself just joined
+        self.started_at = time.monotonic()
         self.ended = False
 
     def someone_joined(self) -> None:
@@ -190,6 +191,7 @@ class CallManager:
         self.calls: dict[int, Call] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self._empty_timers: dict[int, asyncio.Task] = {}
+        self.last_ended: dict[int, float] = {}  # guild id -> when its last call ended (monotonic)
         self._revivals: set[asyncio.Task] = set()
         # Lets someone get a different answer than usual (see drags.py)
         self.special_answer: SpecialAnswer = lambda guild_id, user_id: None
@@ -281,6 +283,7 @@ class CallManager:
         call = self.calls.pop(guild_id, None)
         if call is None:
             return False
+        self.last_ended[guild_id] = time.monotonic()
         await call.hang_up(play_sound=play_sound)
         return True
 

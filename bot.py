@@ -14,6 +14,7 @@ from ben.call import CallManager
 from ben.commands import BenCommands
 from ben.config import ConfigError, load_config
 from ben.drags import Drags
+from ben.dropin import DropIns
 from ben.guild_settings import SettingsStore
 from ben.invite import server_invite_url, user_install_url
 from ben.playback import become_speaker
@@ -96,6 +97,7 @@ def main() -> int:
     )
     cog = BenCommands(bot, calls, store, sounds, read_chat=config.read_chat)
     bot.add_cog(cog)
+    drop_ins = DropIns(bot, calls, store)  # Ben calling in by himself now and then
 
     @bot.event
     async def on_connect():
@@ -113,6 +115,7 @@ def main() -> int:
     async def on_ready():
         app_id = bot.application_id or bot.user.id
         log.info("Logged in as %s in %d server(s)", bot.user, len(bot.guilds))
+        drop_ins.start()
         log.info("Add Ben to a server: %s", server_invite_url(app_id))
         if cog.user_install_enabled:
             log.info("Add Ben to your account (DMs with friends): %s", user_install_url(app_id))

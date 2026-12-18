@@ -52,6 +52,13 @@ def answer_text(kind: str, path: Path) -> str:
     return f"💬 *{label(path)}*"
 
 
+def every_summary(percent: int) -> str:
+    """ "about once every 3 hours" for a chance per 10 minutes."""
+    minutes = 10 * 100 / percent
+    every = f"{minutes / 60:.0f} hours" if minutes >= 90 else f"{minutes:.0f} minutes"
+    return f"about once every {every}"
+
+
 def settings_embed(s: GuildSettings, guild: discord.Guild) -> discord.Embed:
     yes, no, yap = s.chances_percent()
     e = discord.Embed(title="☎️ Talking Ben settings", colour=BROWN)
@@ -92,6 +99,16 @@ def settings_embed(s: GuildSettings, guild: discord.Guild) -> discord.Embed:
         name="📵 Moody phone",
         value=f"Ignores a `/call`: **{s.ignore_call_chance}%** · "
         f"Refuses a `/hangup`: **{s.refuse_hangup_chance}%**\n`/settings phone`",
+        inline=False,
+    )
+    drop_in = (f"**{s.drop_in_chance}%** every 10 min ({every_summary(s.drop_in_chance)} while people are in voice)"
+               if s.drop_in_chance else "**never**")
+    hang_up = (f"**{s.hang_up_chance}%** every 10 min ({every_summary(s.hang_up_chance)} of calling)"
+               if s.hang_up_chance else "**never**")
+    e.add_field(
+        name="🎲 On his own",
+        value=f"Calls in: {drop_in}\nHangs up: {hang_up}\nAfter a call ends he waits 30 min before calling in "
+        "again.\n`/settings on-his-own`",
         inline=False,
     )
     e.set_footer(text=guild.name)
@@ -474,6 +491,19 @@ class BenCommands(commands.Cog):
         await self._show(ctx, s, note)
         if s.refuse_hangup_chance and not ctx.guild.me.guild_permissions.move_members:
             await self._tell_missing(ctx, ["move_members"], what="kick people (without it he only says no)")
+
+    @settings_group.command(name="on-his-own", description="How often Ben calls in or hangs up by himself")
+    @discord.option("drop_in", int, description="% chance per 10 min he calls into a voice channel (default 5, less if alone). 0 = never", min_value=0, max_value=100, required=False)
+    @discord.option("hang_up", int, description="% chance per 10 min of a call he gets bored and hangs up (default 2). 0 = never", min_value=0, max_value=100, required=False)
+    async def settings_on_his_own(self, ctx: discord.ApplicationContext,
+                                  drop_in: int | None = None, hang_up: int | None = None):
+        changes = {}
+        if drop_in is not None:
+            changes["drop_in_chance"] = drop_in
+        if hang_up is not None:
+            changes["hang_up_chance"] = hang_up
+        s = self.store.update(ctx.guild_id, **changes) if changes else self.store.get(ctx.guild_id)
+        await self._show(ctx, s, "✅ Updated." if changes else None)
 
     @settings_group.command(name="reset", description="Put every setting back to default")
     async def settings_reset(self, ctx: discord.ApplicationContext):

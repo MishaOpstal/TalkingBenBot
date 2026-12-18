@@ -31,6 +31,7 @@ The speech model (~40 MB) downloads by itself the first time.
 | `/settings answers` | Manage Server | Chances for yes / no / yapping (default 40 / 40 / 20) |
 | `/settings chat` | Manage Server | Text chat answers on/off |
 | `/settings phone` | Manage Server | % chance he ignores a `/call` or refuses a `/hangup` (default 5 / 5). Refusing kicks you from voice if he has **Move Members** |
+| `/settings on-his-own` | Manage Server | % chance every 10 minutes that he calls into a voice channel by himself (default 5, about once every 3 hours) and that he gets bored and hangs up (default 2). 0 = never |
 | `/settings reset` | Manage Server | Back to defaults |
 
 ### DMs
@@ -50,6 +51,8 @@ In text chat Ben answers when you @mention him, reply to one of his messages, or
 Ben hangs up by himself once nobody has been in his channel for 2 minutes (anyone joining in time keeps him there), and picks the call back up by himself after a restart.
 
 **Don't kick Ben out of a call.** If someone disconnects him, he calls right back (ring, pick up), says "No" instead of "Ben" and kicks them out of the call. Already gone, or fled while he said no? Then it's "Argh". He finds out who did it from the audit log, so he needs **View Audit Log** (without it he still comes back, but just goes "Argh"), and **Move Members** to kick. He always comes back, however often you kick him; only `/hangup` (if he lets you) or 2 minutes without anyone in the call make him leave. If he just lost the connection (nobody kicked him), he quietly rejoins instead, waiting a little longer each time if it keeps happening.
+
+**Ben has a mind of his own.** Every 10 minutes each voice channel with people in it has a small chance (`/settings on-his-own`, default 5%; someone alone gets 60% of that) that he rings in like a normal `/call`, with a line in the channel's chat. He skips the AFK channel, Stage channels, full channels and channels where everyone is deafened, and never calls in while he's already in a call in that server. In a call that's been going for at least 10 minutes he can also get bored and hang up (default 2% every 10 minutes). After any call ends, `/hangup` or his own, he waits 30 minutes before calling in by himself again.
 
 **Dragging Ben to another channel** is fine if someone is there, or joins within 5 seconds: "Uhh". Leave him alone there for 5 seconds and he walks back to where he was: "Hmm". Do that 3 times in a row (each drag less than a minute after your last), and on the 3rd he goes "Argh" and drags *you* into that empty channel. Come back and he sends you off again ("Argh"), twice. The 3rd time you come back he gives up with a "Hehehe"... but the next thing he answers you is "Nananana". He keeps count per person, and like kicking, he needs **View Audit Log** to know who dragged him (without it he just walks back with a "Hmm").
 

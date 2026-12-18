@@ -43,6 +43,12 @@ class GuildSettings:
     ignore_call_chance: int = 5
     # Percent chance Ben refuses to be hung up on (says "no" and kicks you from the call).
     refuse_hangup_chance: int = 5
+    # Percent chance, every 10 minutes, that Ben calls into a voice channel with people in it
+    # by himself (a bit lower when someone's alone there). 0 = never. See dropin.py.
+    drop_in_chance: int = 5
+    # Percent chance, every 10 minutes of a call, that Ben gets bored and hangs up by himself.
+    # 0 = never. See dropin.py.
+    hang_up_chance: int = 2
 
     def chances_percent(self) -> tuple[float, float, float]:
         total = self.chance_yes + self.chance_no + self.chance_yapping
