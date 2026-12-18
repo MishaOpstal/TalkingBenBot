@@ -43,6 +43,10 @@ class Drag:
     dest: discord.abc.Connectable
     company: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
+    # py-cord lost the connection during the drag (drag him around fast and it can't keep up)
+    dropped: bool = False
+    # set by revenge.py once it's sure nobody kicked him (if someone did, it cancels the drag)
+    not_kicked: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 @dataclass
@@ -105,16 +109,14 @@ class Drags:
         self._pending[guild.id] = drag
         drag.task = self._spawn(self._judge(guild, drag), f"ben-drag-{guild.id}")
 
-    def ben_left(self, guild: discord.Guild):
-        """Ben dropped out of voice. If he was still deciding about a drag, stop that, and
-        return the channel he was dragged away from (revenge.py comes back there if nobody
-        is where he dropped out)."""
-        drag = self._pending.pop(guild.id, None)
-        if drag is None:
-            return None
-        if drag.task is not None:
-            drag.task.cancel()
-        return drag.home
+    def ben_left(self, guild: discord.Guild) -> Drag | None:
+        """Ben dropped out of voice. Returns the drag he was still deciding about, if any:
+        unless revenge.py finds out someone kicked him (then it cancels the drag), the drag
+        check finishes its job with a fresh connection."""
+        drag = self._pending.get(guild.id)
+        if drag is not None:
+            drag.dropped = True
+        return drag
 
     def member_moved(self, member: discord.Member, before, after) -> None:
         """Someone else's voice channel changed."""
@@ -136,11 +138,29 @@ class Drags:
     async def _where_is_ben(guild: discord.Guild, wait: float = 5.0):
         """Ben's voice channel according to Discord. Right after a drag py-cord may be
         rejoining for a moment, so give it a few seconds."""
-        for _ in range(int(wait / 0.25)):
+        for _ in range(max(int(wait / 0.25), 1)):
             voice = guild.me.voice
             if voice is not None and voice.channel is not None:
                 return voice.channel
             await asyncio.sleep(0.25)
+        return None
+
+    async def _reconnect(self, guild: discord.Guild, old_call, channel):
+        """A fresh connection in `channel` (like /call). Returns the new call, or None if
+        another call took over meanwhile or it failed (then revenge.rescue takes over)."""
+        failed = False
+        async with self.calls.lock(guild.id):
+            if self.calls.calls.get(guild.id) is not old_call:
+                return None  # someone /call'ed, hung up, or a kick comeback took over meanwhile
+            try:
+                return await self.calls.start(channel, ring=False)
+            except Exception as exc:
+                # e.g. someone disconnected him right while he was connecting
+                log.warning("Connecting to %s in %s failed (%s: %s)", channel.name, guild.name,
+                            type(exc).__name__, exc)
+                failed = True
+        if failed and self.rescue is not None:
+            await self.rescue(guild, [channel.id])
         return None
 
     async def _judge(self, guild: discord.Guild, drag: Drag) -> None:
@@ -160,9 +180,24 @@ class Drags:
             if call is None or self.calls.calls.get(guild.id) is not call:
                 log.info("Dragged in %s, but the call ended meanwhile", guild.name)
                 return
-            here = await self._where_is_ben(guild)
+            here = await self._where_is_ben(guild, wait=0 if drag.dropped else 5.0)
             if here is None:
-                log.info("Dragged in %s, then dropped out of voice; leaving that to revenge.py", guild.name)
+                # py-cord lost him during the drag: do what the drag deserves, on a fresh connection.
+                # First let revenge.py check nobody kicked him (then it cancels this instead).
+                try:
+                    await asyncio.wait_for(drag.not_kicked.wait(), 5.0)
+                except asyncio.TimeoutError:
+                    pass
+                if self.calls.calls.get(guild.id) is not call:
+                    return
+                if has_company(drag.dest):
+                    log.info("Lost during a drag to %s in %s, where there's company: rejoining there",
+                             drag.dest.name, guild.name)
+                    live = await self._reconnect(guild, call, drag.dest)
+                    if live is not None:
+                        await live.say(self.sounds.find("uhh"))
+                    return
+                await self._go_home(guild, call, drag, await mover)
                 return
             if here.id == drag.home.id:
                 log.info("Dragged in %s, but he's back home already", guild.name)
@@ -214,19 +249,8 @@ class Drags:
 
         # Walk back by hanging up here and joining there: a fresh connection, like /call.
         # (Moving the existing connection makes py-cord reconnect in ways that can lose him.)
-        failed = False
-        async with self.calls.lock(guild.id):
-            if self.calls.calls.get(guild.id) is not old_call:
-                return  # someone /call'ed or hung up on him meanwhile
-            try:
-                call = await self.calls.start(home, ring=False)
-            except Exception:
-                # e.g. someone disconnected him right while he was walking back
-                log.warning("Walking back to %s in %s failed", home.name, guild.name, exc_info=True)
-                failed = True
-        if failed:
-            if self.rescue is not None:
-                await self.rescue(guild, [home.id])
+        call = await self._reconnect(guild, old_call, home)
+        if call is None:
             return
 
         if strikes < STRIKES_TO_BANISH:

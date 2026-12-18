@@ -172,6 +172,10 @@ def main() -> int:
 
         if member.id == bot.user.id:
             muting.ben_changed(guild, before, after)
+            if after.channel is not None:  # his trail this session, to find his way back
+                calls.trail.visit(guild.id, after.channel.id)
+            else:
+                calls.trail.left(guild.id)
             if before.channel is None and after.channel is not None:
                 audit_log.remember_soon(guild)  # who kicked/dragged whom so far, to compare with later
                 calls.watch_empty(guild.id)
@@ -183,9 +187,9 @@ def main() -> int:
                 # Ben dropped out of voice while he didn't hang up himself: kicked, channel
                 # deleted, or py-cord reconnecting. revenge waits a moment to see which, then
                 # ends the call, comes back for whoever kicked him, or quietly rejoins.
-                dragged_from = drags.ben_left(guild)  # disconnected right after a drag?
+                drag = drags.ben_left(guild)  # dropped out during a drag?
                 if before.channel is not None:
-                    revenge.left_voice(guild, before.channel, also=dragged_from)
+                    revenge.left_voice(guild, before.channel, drag=drag)
                 else:
                     await calls.end(guild.id, play_sound=False)
             elif (

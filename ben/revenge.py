@@ -56,12 +56,15 @@ class Revenge:
         recent.append(now)
         return delay
 
-    @staticmethod
-    def _where_to(guild: discord.Guild, channel_ids: list[int]):
-        """The first of these channels that still exists, has people in it and that Ben may
-        join and talk in, or None."""
-        for channel_id in channel_ids:
-            channel = guild.get_channel(channel_id)
+    def _where_to(self, guild: discord.Guild, channel_ids: list[int]):
+        """Where Ben comes back to: the first channel with people in it of these, then of
+        his trail this session (from where he is to where he began), then the busiest other
+        voice channel (not AFK). None only when nobody he may join is in voice at all."""
+        busiest = sorted((c for c in guild.voice_channels if c != guild.afk_channel),
+                         key=lambda c: len(people.people_in(c)), reverse=True)
+        candidates = [guild.get_channel(i) for i in [*channel_ids, *self.calls.trail.back_to_front(guild.id)]]
+        candidates += busiest
+        for channel in candidates:
             if channel is None or not people.has_people(channel):
                 continue
             perms = channel.permissions_for(guild.me)
@@ -91,22 +94,23 @@ class Revenge:
                 try:
                     log.info("%s in %s / %s", why, guild.name, channel.name)
                     return await self.calls.start(channel, ring=False)
-                except Exception:
-                    log.exception("Couldn't get back into the call in %s, trying again", guild.name)
+                except Exception as exc:
+                    # connecting can fail when the voice connection is in a mess: just try again
+                    log.warning("Couldn't get back into the call in %s, trying again (%s: %s)", guild.name,
+                                type(exc).__name__, exc)
             attempt += 1
             delay = retry_delays[min(attempt, len(retry_delays) - 1)] or 1.0
 
-    def left_voice(self, guild: discord.Guild, channel: discord.abc.Connectable, also=None) -> None:
+    def left_voice(self, guild: discord.Guild, channel: discord.abc.Connectable, drag=None) -> None:
         """Ben dropped out of voice during a call without hanging up. Called from
-        on_voice_state_update. `also`: another channel he can come back to when nobody's in
-        `channel` (where he was just dragged away from)."""
+        on_voice_state_update. `drag`: the drag (drags.py) he was still deciding about, if any."""
         self.audit.something_happened(guild)
-        channels = [channel.id] + ([also.id] if also is not None and also.id != channel.id else [])
-        task = asyncio.create_task(self._after_leaving(guild, channels), name=f"ben-revenge-{guild.id}")
+        channels = [channel.id] + ([drag.home.id] if drag is not None and drag.home.id != channel.id else [])
+        task = asyncio.create_task(self._after_leaving(guild, channels, drag), name=f"ben-revenge-{guild.id}")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _after_leaving(self, guild: discord.Guild, channels: list[int]) -> None:
+    async def _after_leaving(self, guild: discord.Guild, channels: list[int], drag=None) -> None:
         try:
             call = self.calls.calls.get(guild.id)
             started = time.monotonic()
@@ -116,6 +120,16 @@ class Revenge:
             culprit_id = None
             if can_tell:
                 culprit_id = await self.audit.who(guild, discord.AuditLogAction.member_disconnect)
+            dragging = drag is not None and drag.task is not None and not drag.task.done()
+            if culprit_id is not None and dragging:
+                drag.task.cancel()  # a real kick: that's what he reacts to, not the drag
+                dragging = False
+            if culprit_id is None and dragging:
+                # py-cord lost him while he was being dragged around: the drag check finishes
+                # its job (back home with "Hmm", or stay where there's company) on a fresh connection
+                log.info("Ben dropped out during a drag in %s: the drag check takes it from here", guild.name)
+                drag.not_kicked.set()
+                return
             back = False
             if culprit_id is None:
                 # Nobody did (or he can't tell): give py-cord the rest of the grace to rejoin

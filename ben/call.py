@@ -197,6 +197,46 @@ class Call:
             await playback.play(self.vc, path)
 
 
+TRAIL_LENGTH = 10  # channels remembered per session
+SESSION_GAP = 10 * 60  # out of voice this long (seconds) and the session (and its trail) is over
+
+
+class Trail:
+    """The voice channels Ben has been in during his current session in each server, newest
+    last. When he has to find his way back (kicked, connection lost), he retraces it from
+    where he is now to where he began. A session ends once he's been out of voice for 10
+    minutes; the next time he joins, a new one starts."""
+
+    def __init__(self) -> None:
+        self._channels: dict[int, list[int]] = {}
+        self._left_at: dict[int, float] = {}
+
+    def _expire(self, guild_id: int) -> None:
+        left = self._left_at.get(guild_id)
+        if left is not None and time.monotonic() - left > SESSION_GAP:
+            self._channels.pop(guild_id, None)
+            self._left_at.pop(guild_id, None)
+
+    def visit(self, guild_id: int, channel_id: int) -> None:
+        """Ben is now in this channel."""
+        self._expire(guild_id)
+        self._left_at.pop(guild_id, None)
+        trail = self._channels.setdefault(guild_id, [])
+        if channel_id in trail:
+            trail.remove(channel_id)
+        trail.append(channel_id)
+        del trail[:-TRAIL_LENGTH]
+
+    def left(self, guild_id: int) -> None:
+        """Ben is out of voice now (the session ends if he stays out)."""
+        self._left_at.setdefault(guild_id, time.monotonic())
+
+    def back_to_front(self, guild_id: int) -> list[int]:
+        """The channels of this session, from where he is (or was last) to where he began."""
+        self._expire(guild_id)
+        return list(reversed(self._channels.get(guild_id, [])))
+
+
 class CallManager:
     """All active calls, one per server."""
 
@@ -208,6 +248,7 @@ class CallManager:
         self._locks: dict[int, asyncio.Lock] = {}
         self._empty_timers: dict[int, asyncio.Task] = {}
         self.last_ended: dict[int, float] = {}  # guild id -> when its last call ended (monotonic)
+        self.trail = Trail()  # the channels Ben has been in this session (bot.py keeps it up to date)
         self._revivals: set[asyncio.Task] = set()
         # (guild, channel ids) -> None: gets Ben back in when he vanished (revenge.rescue_soon)
         self.on_lost: Callable[[discord.Guild, list[int]], None] | None = None
