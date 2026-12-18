@@ -1,4 +1,5 @@
-"""Per-server settings, changed with /settings and saved to data/guilds.json."""
+"""Per-server settings (changed with /settings, saved to data/guilds.json) and per-user
+settings for DMs with Ben (saved to data/users.json)."""
 
 from __future__ import annotations
 
@@ -49,6 +50,8 @@ class GuildSettings:
     # Percent chance, every 10 minutes of a call, that Ben gets bored and hangs up by himself.
     # 0 = never. See dropin.py.
     hang_up_chance: int = 2
+    # Ben's mood changes every few hours (mood.py). Off = always neutral. /mood swings:
+    mood_swings: bool = True
 
     def chances_percent(self) -> tuple[float, float, float]:
         total = self.chance_yes + self.chance_no + self.chance_yapping
@@ -61,13 +64,22 @@ class GuildSettings:
         )
 
 
-_FIELDS = {f.name for f in fields(GuildSettings)}
+@dataclass
+class UserSettings:
+    """Settings for someone's DMs with Ben (and for using him from their own account)."""
+    # Ben's mood changes every few hours (mood.py). Off = always neutral. /mood swings:
+    mood_swings: bool = True
 
 
 class SettingsStore:
-    def __init__(self, data_dir: Path) -> None:
-        self.path = data_dir / "guilds.json"
-        self._legacy_path = data_dir / "config.json"
+    """Settings per server (GuildSettings, guilds.json) or, with kind=UserSettings and
+    filename="users.json", per user."""
+
+    def __init__(self, data_dir: Path, filename: str = "guilds.json", kind: type = GuildSettings) -> None:
+        self.path = data_dir / filename
+        self._legacy_path = data_dir / "config.json" if kind is GuildSettings else None
+        self._kind = kind
+        self._fields = {f.name for f in fields(kind)}
         self._lock = threading.Lock()
         self._guilds: dict[int, GuildSettings] = {}
         self._load()
@@ -76,14 +88,14 @@ class SettingsStore:
         with self._lock:
             settings = self._guilds.get(guild_id)
             if settings is None:
-                settings = self._guilds[guild_id] = GuildSettings()
+                settings = self._guilds[guild_id] = self._kind()
             return settings
 
     def update(self, guild_id: int, **changes) -> GuildSettings:
         with self._lock:
-            settings = self._guilds.setdefault(guild_id, GuildSettings())
+            settings = self._guilds.setdefault(guild_id, self._kind())
             for key, value in changes.items():
-                if key not in _FIELDS:
+                if key not in self._fields:
                     raise KeyError(key)
                 setattr(settings, key, value)
             self._save()
@@ -91,7 +103,7 @@ class SettingsStore:
 
     def reset(self, guild_id: int) -> GuildSettings:
         with self._lock:
-            settings = self._guilds[guild_id] = GuildSettings()
+            settings = self._guilds[guild_id] = self._kind()
             self._save()
             return settings
 
@@ -101,14 +113,14 @@ class SettingsStore:
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 for gid, values in raw.items():
-                    clean = {k: v for k, v in values.items() if k in _FIELDS}
-                    self._guilds[int(gid)] = GuildSettings(**clean)
-                log.info("Loaded settings for %d server(s)", len(self._guilds))
+                    clean = {k: v for k, v in values.items() if k in self._fields}
+                    self._guilds[int(gid)] = self._kind(**clean)
+                log.info("Loaded settings for %d entries from %s", len(self._guilds), self.path.name)
             except Exception:
                 log.exception("Could not read %s, starting with default settings", self.path)
             return
 
-        if self._legacy_path.is_file():
+        if self._legacy_path is not None and self._legacy_path.is_file():
             self._migrate_legacy()
 
     def _migrate_legacy(self) -> None:

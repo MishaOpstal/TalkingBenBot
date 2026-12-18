@@ -40,7 +40,7 @@ def simulate(speech: SpeechModel, pcm: bytes, settings: GuildSettings) -> float 
     """Returns seconds between end of speech and Ben answering, or None if he didn't."""
     answered: list[float] = []
     t = 1000.0
-    conv = Conversation(speech, lambda: settings, lambda uid: answered.append(t))
+    conv = Conversation(speech, lambda: settings, lambda uid, seconds: answered.append(t))
 
     # Discord stops sending packets when you're quiet: skip quiet frames like it does
     frames = [pcm[i:i + FRAME] for i in range(0, len(pcm) - FRAME + 1, FRAME)]

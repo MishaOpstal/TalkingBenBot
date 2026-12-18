@@ -190,7 +190,8 @@ class Drags:
         return count
 
     async def _go_home(self, guild: discord.Guild, old_call, drag: Drag, mover_id: int | None) -> None:
-        strikes = self._strike(guild.id, mover_id) if mover_id else 0
+        good_mood = self.calls.mood_for(guild.id, mover_id) == "good"
+        strikes = self._strike(guild.id, mover_id) if mover_id and not good_mood else 0  # good mood: forgiven
         log.info("Dragged to an empty channel in %s by %s (strike %d), going back", guild.name, mover_id, strikes)
 
         home = guild.get_channel(drag.home.id)

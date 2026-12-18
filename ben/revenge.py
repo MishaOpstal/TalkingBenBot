@@ -144,6 +144,13 @@ class Revenge:
         channel = call.current_channel() or channel
 
         kicked = False
+        if self.calls.mood_for(guild.id, culprit_id) == "good":
+            # good mood: no hard feelings, he comes back laughing
+            async with call.talking():
+                await playback.play_sequence(call.vc, self.sounds.ring_only())
+                await playback.play(call.vc, self.sounds.find("hohoho") or self.sounds.find("hehehe"))
+            await self._announce(channel, culprit_id, kicked, laughing=True)
+            return
         async with call.talking():
             await playback.play_sequence(call.vc, self.sounds.ring_only())
             if self._in_call(call, culprit_id):
@@ -177,13 +184,16 @@ class Revenge:
             return False
 
     @staticmethod
-    async def _announce(channel, culprit_id: int | None, kicked: bool) -> None:
+    async def _announce(channel, culprit_id: int | None, kicked: bool, laughing: bool = False) -> None:
         """A line in the voice channel's own chat, if Ben may write there."""
         if not channel.permissions_for(channel.guild.me).send_messages:
             return
         who = f"<@{culprit_id}>" if culprit_id else "Someone"
         text = f"📞 {who} kicked Ben out of the call. Ben came back. "
-        text += "Ben did not like that. Bye." if kicked else "Argh."
+        if laughing:
+            text += "He's in too good a mood to care. Hohoho."
+        else:
+            text += "Ben did not like that. Bye." if kicked else "Argh."
         try:
             await channel.send(embed=discord.Embed(description=text, colour=discord.Colour.red()),
                                allowed_mentions=discord.AllowedMentions.none())

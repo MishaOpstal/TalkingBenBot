@@ -24,6 +24,27 @@ from .guild_settings import GuildSettings
 AUDIO_EXTENSIONS = {".mp3", ".ogg", ".wav", ".m4a", ".flac"}
 KINDS = ("yes", "no", "yapping")
 
+# Ben's mood (mood.py) makes some answers likelier: by sound name (file name without the
+# [text] part), how much more or less likely each answer gets in a good or bad mood.
+POSITIVE = {"yes", "hehehe", "hohoho"}  # yes, and laughing
+NEGATIVE = {"no", "argh", "nananana"}
+MOOD_BOOST = 2.5
+MOOD_DAMP = 0.4
+
+
+def sound_name(path: Path) -> str:
+    """ "argh [Argh!].mp3" -> "argh" """
+    return re.sub(r"\s*\[.*?\]", "", path.stem).strip().lower()
+
+
+def mood_factor(mood: str, path: Path) -> float:
+    name = sound_name(path)
+    if mood == "good":
+        return MOOD_BOOST if name in POSITIVE else MOOD_DAMP if name in NEGATIVE else 1.0
+    if mood == "bad":
+        return MOOD_BOOST if name in NEGATIVE else MOOD_DAMP if name in POSITIVE else 1.0
+    return 1.0
+
 
 def label(path: Path) -> str:
     """Chat text for a sound file."""
@@ -84,11 +105,17 @@ class Sounds:
             return random.choice(yaps) if yaps else None
         return self._answer(kind)
 
-    def pick_answer(self, settings: GuildSettings) -> tuple[str, Path] | None:
-        """Returns ("yes" | "no" | "yapping", file) using the server's chances."""
-        weights = {"yes": settings.chance_yes, "no": settings.chance_no, "yapping": settings.chance_yapping}
-        options = [(kind, self.pick(kind), w) for kind, w in weights.items() if w > 0]
-        options = [(kind, path, w) for kind, path, w in options if path is not None]
+    def pick_answer(self, settings: GuildSettings, mood: str = "neutral") -> tuple[str, Path] | None:
+        """Returns ("yes" | "no" | "yapping", file) using the server's chances, tilted by Ben's mood."""
+        options: list[tuple[str, Path, float]] = []
+        for kind, weight in (("yes", settings.chance_yes), ("no", settings.chance_no)):
+            path = self._answer(kind)
+            if weight > 0 and path is not None:
+                options.append((kind, path, float(weight)))
+        yaps = self.yapping()
+        if settings.chance_yapping > 0 and yaps:
+            options += [("yapping", path, settings.chance_yapping / len(yaps)) for path in yaps]
+        options = [(kind, path, w * mood_factor(mood, path)) for kind, path, w in options]
         if not options:
             return None
         kind, path, _ = random.choices(options, weights=[w for _, _, w in options])[0]

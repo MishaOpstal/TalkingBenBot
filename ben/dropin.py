@@ -3,7 +3,8 @@
 Every 10 minutes, per server (/settings on-his-own):
 
 - Not in a call: every voice channel with people in it gets a roll at drop_in_chance (someone
-  alone gets a lower chance than a group). If a roll hits, Ben calls in like a normal /call
+  alone gets a lower chance than a group, and the longer people have been in there, the more
+  he feels like joining, up to 3x). If a roll hits, Ben calls in like a normal /call
   (ring, "Ben") and says so in the channel's chat. He leaves people alone in the AFK channel,
   Stage channels, full channels and channels where everyone has deafened themselves.
 - In a call for at least 10 minutes: a roll at hang_up_chance. If it hits he gets bored and
@@ -32,6 +33,38 @@ CHECK_EVERY = 10 * 60  # seconds between rolls
 ALONE_FACTOR = 0.6  # someone alone gets this share of the normal chance
 QUIET_AFTER_CALL = 30 * 60  # no dropping in this soon after a call in that server ended
 MIN_CALL_AGE = CHECK_EVERY  # he doesn't get bored of a call younger than this
+# The longer people have been in a channel, the more Ben feels like joining: the drop-in chance
+# grows by this much per hour of call, up to URGE_MAX times the normal chance.
+URGE_PER_HOUR = 0.5
+URGE_MAX = 3.0
+
+
+class CallLengths:
+    """How long each voice channel has had people in it without a break.
+
+    Ben can't know how long calls were going before he started, so those count from then.
+    """
+
+    def __init__(self) -> None:
+        self._since: dict[int, float] = {}
+
+    def update(self, channel) -> None:
+        """Call this when someone joins or leaves `channel`."""
+        if channel is None:
+            return
+        if people_in(channel):
+            self._since.setdefault(channel.id, time.monotonic())
+        else:
+            self._since.pop(channel.id, None)
+
+    def hours(self, channel) -> float:
+        since = self._since.get(channel.id)
+        return 0.0 if since is None else (time.monotonic() - since) / 3600
+
+
+def urge(hours: float) -> float:
+    """Drop-in chance multiplier for a call that's been going this long."""
+    return min(1.0 + URGE_PER_HOUR * hours, URGE_MAX)
 
 
 def listeners(channel) -> list[int]:
@@ -40,12 +73,12 @@ def listeners(channel) -> list[int]:
     return [uid for uid in people_in(channel) if not (states[uid].self_deaf or states[uid].deaf)]
 
 
-def chance_for(channel, percent: int) -> float:
-    """Chance (0..1) that Ben calls into this channel at one check."""
+def chance_for(channel, percent: int, hours: float = 0.0) -> float:
+    """Chance (0..1) that Ben calls into this channel at one check, for a call `hours` long."""
     n = len(listeners(channel))
     if n == 0 or percent <= 0:
         return 0.0
-    return percent / 100 * (ALONE_FACTOR if n == 1 else 1.0)
+    return min(1.0, percent / 100 * (ALONE_FACTOR if n == 1 else 1.0) * urge(hours))
 
 
 def can_drop_into(channel, guild: discord.Guild) -> bool:
@@ -57,12 +90,14 @@ def can_drop_into(channel, guild: discord.Guild) -> bool:
     return perms.view_channel and perms.connect and perms.speak
 
 
-def pick_channel(guild: discord.Guild, percent: int, rng: random.Random = random):
+def pick_channel(guild: discord.Guild, percent: int, rng: random.Random = random,
+                 lengths: CallLengths | None = None):
     """The channel Ben feels like calling into right now, or None."""
     channels = [c for c in guild.voice_channels if can_drop_into(c, guild)]
     rng.shuffle(channels)
     for channel in channels:
-        if rng.random() < chance_for(channel, percent):
+        hours = lengths.hours(channel) if lengths is not None else 0.0
+        if rng.random() < chance_for(channel, percent, hours):
             return channel
     return None
 
@@ -72,6 +107,7 @@ class DropIns:
         self.bot = bot
         self.calls = calls
         self.store = store
+        self.lengths = CallLengths()
         self._task: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -123,7 +159,7 @@ class DropIns:
         if time.monotonic() - self.calls.last_ended.get(guild.id, float("-inf")) < QUIET_AFTER_CALL:
             return False
 
-        channel = pick_channel(guild, percent)
+        channel = pick_channel(guild, percent, lengths=self.lengths)
         if channel is None:
             return False
         async with self.calls.lock(guild.id):

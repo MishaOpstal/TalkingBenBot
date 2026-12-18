@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -23,6 +23,8 @@ log = logging.getLogger("ben.call")
 # (guild id, user id) -> ("yes" | "no" | "yapping", file) to answer that person with instead
 # of a random answer, or None to answer normally
 SpecialAnswer = Callable[[int | None, int], "tuple[str, Path] | None"]
+# What pick_answer returns as the kind when Ben ignores someone (no sound then)
+IGNORED = "ignored"
 
 WATCHDOG_SECONDS = 3.0
 # Someone who just joined can't hear Ben yet: their client still has to connect to the voice
@@ -45,10 +47,15 @@ class Call:
         speech: SpeechModel,
         settings: SettingsStore,
         sounds: Sounds,
-        special_answer: SpecialAnswer | None = None,
+        pick: Callable[[int, int | None], "tuple[str, Path | None] | None"] | None = None,
+        voice_hook: Callable[["Call", int, float], Awaitable[bool]] | None = None,
     ) -> None:
         self.vc = vc
-        self.special_answer = special_answer
+        # (guild id, user id) -> what Ben answers; set by CallManager
+        self.pick = pick
+        # Gets a voice question first (call, user id, seconds) and returns True if it dealt
+        # with it itself (mood.py: ignoring or disconnecting someone)
+        self.voice_hook = voice_hook
         self.guild_id = vc.guild.id
         self.settings = settings
         self.sounds = sounds
@@ -142,22 +149,31 @@ class Call:
                 self.start_listening()
 
     # ───────── answering ─────────
-    def _answer_from_thread(self, user_id: int) -> None:
+    def _answer_from_thread(self, user_id: int, seconds: float = 0.0) -> None:
         # called from the listener thread
-        self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.answer(user_id)))
+        self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.answer(user_id, seconds)))
 
-    async def answer(self, user_id: int | None = None) -> tuple[str, Path] | None:
-        """Ben answers `user_id`, normally at random. Returns ("yes" | "no" | "yapping", file)."""
-        picked = None
-        if user_id is not None and self.special_answer is not None:
-            picked = self.special_answer(self.guild_id, user_id)
-        if picked is None:
-            picked = self.sounds.pick_answer(self.settings.get(self.guild_id))
-        if picked is not None:
-            await self.say(picked[1])
+    async def answer(self, user_id: int | None = None, seconds: float = 0.0) -> tuple[str, Path] | None:
+        """Ben answers `user_id` (who asked a question `seconds` long), normally at random.
+        Returns ("yes" | "no" | "yapping", file), or None if he didn't say anything."""
+        if user_id is not None and self.voice_hook is not None:
+            try:
+                handled = await self.voice_hook(self, user_id, seconds)
+            except Exception:
+                log.exception("Mood hook failed")
+                handled = False
+            if handled:
+                self.conversation.ben_done_talking()
+                return None
+        if self.pick is not None:
+            picked = self.pick(self.guild_id, user_id)
         else:
-            self.conversation.ben_done_talking()
-        return picked
+            picked = self.sounds.pick_answer(self.settings.get(self.guild_id))
+        if picked is not None and picked[1] is not None:
+            await self.say(picked[1])
+            return picked
+        self.conversation.ben_done_talking()
+        return None
 
     @asynccontextmanager
     async def talking(self) -> AsyncIterator[None]:
@@ -193,12 +209,36 @@ class CallManager:
         self._empty_timers: dict[int, asyncio.Task] = {}
         self.last_ended: dict[int, float] = {}  # guild id -> when its last call ended (monotonic)
         self._revivals: set[asyncio.Task] = set()
-        # Lets someone get a different answer than usual (see drags.py)
+        # Hooks, set in bot.py:
+        # someone gets a different answer than usual (drags.py: "nananana")
         self.special_answer: SpecialAnswer = lambda guild_id, user_id: None
+        # (guild id, user id, long request?) -> None, IGNORED, or a sound name (mood.py)
+        self.annoyance: Callable[[int | None, int | None, bool], str | None] = lambda g, u, long: None
+        # (guild id, user id) -> "neutral" | "good" | "bad" (mood.py)
+        self.mood_for: Callable[[int | None, int | None], str] = lambda g, u: "neutral"
+        # see Call.voice_hook
+        self.voice_hook: Callable[[Call, int, float], Awaitable[bool]] | None = None
 
-    def pick_answer(self, guild_id: int | None, user_id: int, settings) -> tuple[str, Path] | None:
-        """What Ben answers this person: special_answer, or else a random one."""
-        return self.special_answer(guild_id, user_id) or self.sounds.pick_answer(settings)
+    def pick_answer(self, guild_id: int | None, user_id: int | None, settings,
+                    long: bool = False) -> tuple[str, Path | None] | None:
+        """What Ben answers this person: a special answer, an annoyed one (bad mood, long
+        request), or else a random one tilted by his mood. (IGNORED, None) means he ignores them.
+        guild_id is None for DMs, and for servers Ben isn't in."""
+        if user_id is not None:
+            special = self.special_answer(guild_id, user_id)
+            if special is not None:
+                return special
+        annoyed = self.annoyance(guild_id, user_id, long)
+        if annoyed == IGNORED:
+            return IGNORED, None
+        if annoyed:
+            path = self.sounds.find(annoyed)
+            if path is not None:
+                return ("no" if annoyed == "no" else "yapping"), path
+        return self.sounds.pick_answer(settings, self.mood_for(guild_id, user_id))
+
+    async def _voice_hook(self, call: Call, user_id: int, seconds: float) -> bool:
+        return await self.voice_hook(call, user_id, seconds) if self.voice_hook is not None else False
 
     def lock(self, guild_id: int) -> asyncio.Lock:
         """Held while Ben is joining or leaving, so two /call's can't trip over each other."""
@@ -223,8 +263,11 @@ class CallManager:
             await asyncio.sleep(0.5)
             await playback.become_speaker(guild)
 
-        call = self.calls[guild.id] = Call(vc, self.speech, self.settings, self.sounds,
-                                           lambda gid, uid: self.special_answer(gid, uid))
+        call = self.calls[guild.id] = Call(
+            vc, self.speech, self.settings, self.sounds,
+            pick=lambda gid, uid: self.pick_answer(gid, uid, self.settings.get(gid)),
+            voice_hook=lambda c, uid, seconds: self._voice_hook(c, uid, seconds),
+        )
         call.on_stuck = lambda stuck: self._spawn_revive(guild.id, stuck)
         self.watch_empty(guild.id)
         await call.start(ring=ring)

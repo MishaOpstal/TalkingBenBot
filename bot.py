@@ -15,8 +15,9 @@ from ben.commands import BenCommands
 from ben.config import ConfigError, load_config
 from ben.drags import Drags
 from ben.dropin import DropIns
-from ben.guild_settings import SettingsStore
+from ben.guild_settings import SettingsStore, UserSettings
 from ben.invite import server_invite_url, user_install_url
+from ben.mood import Moods
 from ben.playback import become_speaker
 from ben.revenge import Revenge
 from ben.sounds import Sounds
@@ -95,7 +96,12 @@ def main() -> int:
         debug_guilds=[config.dev_guild_id] if config.dev_guild_id else None,
         activity=discord.CustomActivity("☎️ /call me"),
     )
-    cog = BenCommands(bot, calls, store, sounds, read_chat=config.read_chat)
+    user_store = SettingsStore(config.data_dir, "users.json", UserSettings)  # DM settings per person
+    moods = Moods(bot, calls, sounds, store, user_store)
+    calls.mood_for = moods.mood
+    calls.annoyance = moods.annoyance
+    calls.voice_hook = moods.voice_question
+    cog = BenCommands(bot, calls, store, sounds, read_chat=config.read_chat, moods=moods)
     bot.add_cog(cog)
     drop_ins = DropIns(bot, calls, store)  # Ben calling in by himself now and then
 
@@ -115,7 +121,11 @@ def main() -> int:
     async def on_ready():
         app_id = bot.application_id or bot.user.id
         log.info("Logged in as %s in %d server(s)", bot.user, len(bot.guilds))
+        for guild in bot.guilds:  # calls going on already count from now
+            for channel in guild.voice_channels:
+                drop_ins.lengths.update(channel)
         drop_ins.start()
+        moods.start()
         log.info("Add Ben to a server: %s", server_invite_url(app_id))
         if cog.user_install_enabled:
             log.info("Add Ben to your account (DMs with friends): %s", user_install_url(app_id))
@@ -178,6 +188,9 @@ def main() -> int:
             if after.channel == ben_channel and not member.bot:
                 registered.someone_joined()  # give their client a second to connect before Ben talks
         drags.member_moved(member, before.channel, after.channel)
+        if before.channel != after.channel:  # how long each channel's call has been going
+            drop_ins.lengths.update(before.channel)
+            drop_ins.lengths.update(after.channel)
 
         # Nobody (human) left in Ben's channel? He hangs up after 2 minutes, unless someone comes.
         calls.watch_empty(guild.id)

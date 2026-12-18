@@ -18,7 +18,8 @@ from discord.ext import commands
 
 from . import people, playback
 from .ben_grammar import guess as meant_for_ben
-from .call import CallManager
+from .call import IGNORED, CallManager
+from .mood import LONG_TEXT
 from .guild_settings import STRICTNESS, WAKE_MODES, GuildSettings, SettingsStore
 from .invite import (CALL_REQUIRED, CHAT_REQUIRED, link_view, missing, missing_permissions_message,
                      server_invite_url, user_install_url)
@@ -111,6 +112,12 @@ def settings_embed(s: GuildSettings, guild: discord.Guild) -> discord.Embed:
         "again.\n`/settings on-his-own`",
         inline=False,
     )
+    e.add_field(
+        name="🎭 Mood swings",
+        value=("**On**: every few hours his mood can turn good or bad." if s.mood_swings else "**Off**")
+        + "\n`/mood swings:`",
+        inline=False,
+    )
     e.set_footer(text=guild.name)
     return e
 
@@ -131,12 +138,14 @@ class BenCommands(commands.Cog):
         sounds: Sounds,
         *,
         read_chat: bool = False,
+        moods=None,
     ):
         self.bot = bot
         self.calls = calls
         self.store = store
         self.sounds = sounds
         self.read_chat = read_chat
+        self.moods = moods  # mood.Moods, or None for no moods
         # Set at startup from the developer portal settings (bot.py)
         self.user_install_enabled = False
 
@@ -147,6 +156,25 @@ class BenCommands(commands.Cog):
         if guild_id and self.bot.get_guild(guild_id) is not None:
             return self.store.get(guild_id)
         return GuildSettings()
+
+    def _home(self, guild_id: int | None) -> int | None:
+        """The server whose mood and settings count here: None in DMs and in servers Ben
+        isn't in (then it's the person's own)."""
+        return guild_id if guild_id and self.bot.get_guild(guild_id) is not None else None
+
+    def _answered(self, guild_id: int | None, user_id: int, channel_id: int | None, in_bot_dm: bool) -> None:
+        """Remember where Ben answered, for announcing his mood there later."""
+        if self.moods is None:
+            return
+        home = self._home(guild_id)
+        can_post = home is not None or in_bot_dm
+        self.moods.answered_in(home, user_id, channel_id if can_post else None)
+
+    def _moody(self, ctx: discord.ApplicationContext, percent: int) -> float:
+        """A moody-phone chance, much smaller when Ben is in a good mood."""
+        if self.moods is None:
+            return float(percent)
+        return self.moods.moody_chance(self._home(ctx.guild_id), ctx.author.id, percent)
 
     @property
     def app_id(self) -> int:
@@ -170,7 +198,7 @@ class BenCommands(commands.Cog):
         return e
 
     @staticmethod
-    def _rolled(percent: int) -> bool:
+    def _rolled(percent: float) -> bool:
         return percent > 0 and random.random() * 100 < percent
 
     # ───────── calls ─────────
@@ -214,7 +242,7 @@ class BenCommands(commands.Cog):
             return
 
         s = self._settings(ctx.guild_id)
-        if self._rolled(s.ignore_call_chance):
+        if self._rolled(self._moody(ctx, s.ignore_call_chance)):
             await ctx.respond(embed=self._embed(
                 f"📵 {ctx.author.mention} tried to call Ben, but he didn't pick up.", RED))
             return
@@ -261,7 +289,7 @@ class BenCommands(commands.Cog):
 
         await ctx.defer()
         async with lock:
-            if self._rolled(self._settings(ctx.guild_id).refuse_hangup_chance):
+            if self._rolled(self._moody(ctx, self._settings(ctx.guild_id).refuse_hangup_chance)):
                 await call.say(self.sounds.pick("no"))
                 text = f"📞 {ctx.author.mention} tried to hang up on Ben. Ben did not like that."
                 voice = ctx.author.voice if isinstance(ctx.author, discord.Member) else None
@@ -297,9 +325,16 @@ class BenCommands(commands.Cog):
     @discord.slash_command(description="Ask Talking Ben a question", **EVERYWHERE)
     @discord.option("question", str, description="What do you want to ask Ben?", max_length=200)
     async def ask(self, ctx: discord.ApplicationContext, question: str):
-        picked = self.calls.pick_answer(ctx.guild_id, ctx.author.id, self._settings(ctx.guild_id))
+        in_bot_dm = ctx.interaction.context == Ctx.bot_dm
+        self._answered(ctx.guild_id, ctx.author.id, ctx.channel_id, in_bot_dm)
+        picked = self.calls.pick_answer(self._home(ctx.guild_id), ctx.author.id, self._settings(ctx.guild_id),
+                                        long=len(question) > LONG_TEXT)
         if picked is None:
             await ctx.respond("Ben has no sounds to answer with.", ephemeral=True)
+            return
+        if picked[0] == IGNORED:
+            who = "" if in_bot_dm else f"{ctx.author.mention}: "
+            await ctx.respond(embed=self._embed(f"{who}**{question}**\n\n🙉 *Ben ignored you.*", RED))
             return
         await self._reply_with(ctx, *picked, question)
 
@@ -387,20 +422,47 @@ class BenCommands(commands.Cog):
         else:
             s = GuildSettings()  # DMs: always answer, default chances
 
-        picked = self.calls.pick_answer(message.guild.id if message.guild else None, message.author.id, s)
+        guild_id = message.guild.id if message.guild else None
+        self._answered(guild_id, message.author.id, message.channel.id, in_bot_dm=message.guild is None)
+        picked = self.calls.pick_answer(guild_id, message.author.id, s,
+                                        long=len(message.content or "") > LONG_TEXT)
         if picked is None:
             return
         kind, path = picked
 
-        text = answer_text(kind, path)
+        text = "🙉 *Ben ignored you.*" if kind == IGNORED else answer_text(kind, path)
         try:
             await message.reply(text, mention_author=False)
         except discord.Forbidden:
             # replying needs Read Message History; a plain message still works without it
             await message.channel.send(text)
         call = self.calls.get(message.guild.id) if message.guild else None
-        if call:
+        if call and path is not None:
             await call.say(path)
+
+    # ───────── mood ─────────
+    @discord.slash_command(description="See Talking Ben's mood, or turn his mood swings on or off", **EVERYWHERE)
+    @discord.option("swings", bool, required=False,
+                    description="On: his mood changes every few hours. Off: always neutral. (Servers: Manage Server)")
+    async def mood(self, ctx: discord.ApplicationContext, swings: bool | None = None):
+        if self.moods is None:
+            await ctx.respond("Ben has no moods here.", ephemeral=True)
+            return
+        home = self._home(ctx.guild_id)
+        where = "in this server" if home is not None else "in your DMs with him"
+        if swings is not None:
+            if home is not None and not (isinstance(ctx.author, discord.Member)
+                                         and ctx.author.guild_permissions.manage_guild):
+                await ctx.respond("Only people with **Manage Server** can change that here.", ephemeral=True)
+                return
+            self.moods.set_swings(home, ctx.author.id, swings)
+        on = self.moods.enabled(("guild", home) if home is not None else ("user", ctx.author.id))
+        current = self.moods.mood(home, ctx.author.id)
+        face = {"good": "😄 Ben is in a **good** mood", "bad": "😠 Ben is in a **bad** mood"}.get(
+            current, "😐 Ben is in a **normal** mood")
+        text = (f"{face} {where}.\nMood swings {where}: **{'on' if on else 'off'}** "
+                f"(`/mood swings:{'False' if on else 'True'}` to turn them {'off' if on else 'on'}).")
+        await ctx.respond(embed=self._embed(text), ephemeral=True)
 
     # ───────── settings ─────────
     async def _show(self, ctx: discord.ApplicationContext, s: GuildSettings, note: str | None = None):

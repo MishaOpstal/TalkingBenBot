@@ -66,7 +66,7 @@ class Conversation:
         self,
         speech: SpeechModel,
         get_settings: Callable[[], GuildSettings],
-        on_answer: Callable[[int], None],
+        on_answer: Callable[[int, float], None],  # (user id, seconds the question took)
     ) -> None:
         self.speech = speech
         self.get_settings = get_settings
@@ -171,15 +171,16 @@ class Conversation:
             log.debug("Answering user %s (question %.1fs)", user, self.question_voiced)
             self.busy = True
             self.active_user = None
-            self.on_answer(user)
+            self.on_answer(user, self.question_voiced)
 
     # ───────── state ─────────
     def _wake(self, user_id: int, now: float, *, needs_question: bool) -> None:
         log.info("Ben heard his name from user %s", user_id)
         self.active_user = user_id
         self.wake_time = now
-        self.question_voiced = 0.0 if needs_question else MIN_QUESTION_SECONDS
         sp = self.speakers[user_id]
+        # Question said together with "Ben"? Then that sentence's length is the question's length.
+        self.question_voiced = 0.0 if needs_question else max(MIN_QUESTION_SECONDS, sp.utterance_voiced)
         if sp.spotter is not None:
             sp.spotter.reset()
         sp.pending.clear()
