@@ -18,7 +18,7 @@ The speech model (~40 MB) downloads by itself the first time.
 
 | Command | Who | What |
 |---|---|---|
-| `/call` | everyone | Ben joins your voice channel (unless he's not in the mood) |
+| `/call [channel]` | everyone | Ben joins your voice channel, or the one you pick (any you could join yourself), unless he's not in the mood |
 | `/hangup` | everyone | Ben leaves (unless he refuses) |
 | `/ask question` | everyone, everywhere | Ben answers out loud in the call, or with a sound file if he isn't in one |
 | `/say yes/no/yapping` | everyone, everywhere | Make Ben say that |

@@ -16,7 +16,7 @@ from pathlib import Path
 import discord
 from discord.ext import commands
 
-from . import playback
+from . import people, playback
 from .ben_grammar import guess as meant_for_ben
 from .call import CallManager
 from .guild_settings import STRICTNESS, WAKE_MODES, GuildSettings, SettingsStore
@@ -157,22 +157,38 @@ class BenCommands(commands.Cog):
         return percent > 0 and random.random() * 100 < percent
 
     # ───────── calls ─────────
-    @discord.slash_command(description="Call Talking Ben into your voice channel", **SERVER_ONLY)
-    async def call(self, ctx: discord.ApplicationContext):
+    @discord.slash_command(description="Call Talking Ben into your voice channel, or another one", **SERVER_ONLY)
+    @discord.option("channel", discord.SlashCommandOptionType.channel,
+                    channel_types=[discord.ChannelType.voice, discord.ChannelType.stage_voice],
+                    description="Voice channel to call Ben into. Leave empty for the one you're in.",
+                    required=False)
+    async def call(self, ctx: discord.ApplicationContext,
+                   channel: discord.VoiceChannel | discord.StageChannel | None = None):
         voice = ctx.author.voice if isinstance(ctx.author, discord.Member) else None
-        if voice is None or voice.channel is None:
-            await ctx.respond("Join a voice channel first, then `/call` Ben.", ephemeral=True)
+        mine = voice.channel if voice is not None else None
+        target = channel or mine
+        if target is None:
+            await ctx.respond("Join a voice channel first, or pick one: `/call channel:`", ephemeral=True)
             return
+
+        if channel is not None and channel != mine:
+            # Only into channels you could join yourself: no dropping Ben into private rooms.
+            yours = channel.permissions_for(ctx.author)
+            if not (yours.view_channel and yours.connect):
+                await ctx.respond(f"You can't join {channel.mention} yourself, so you can't call Ben in there "
+                                  f"either.", ephemeral=True)
+                return
 
         current = self.calls.get(ctx.guild_id)
-        if current and current.vc.channel == voice.channel:
-            await ctx.respond("Ben is already on the phone with you.", ephemeral=True)
+        if current and current.vc.channel == target:
+            await ctx.respond("Ben is already on the phone with you." if target == mine
+                              else f"Ben is already on the phone in {target.mention}.", ephemeral=True)
             return
 
-        perms = voice.channel.permissions_for(ctx.guild.me)
+        perms = target.permissions_for(ctx.guild.me)
         lacking = missing(perms, CALL_REQUIRED)
         if lacking:
-            await self._tell_missing(ctx, lacking, channel=voice.channel, what=f"join {voice.channel.mention}")
+            await self._tell_missing(ctx, lacking, channel=target, what=f"join {target.mention}")
             return
 
         lock = self.calls.lock(ctx.guild_id)
@@ -189,7 +205,7 @@ class BenCommands(commands.Cog):
         await ctx.defer()
         async with lock:
             try:
-                await self.calls.start(voice.channel)
+                await self.calls.start(target)
             except Exception as exc:
                 log.exception("Call failed")
                 await ctx.followup.send(f"📵 Couldn't call Ben: `{exc}`", ephemeral=True)
@@ -201,10 +217,13 @@ class BenCommands(commands.Cog):
             how = "Say **\"Ben\"** and ask him something."
         else:
             how = "Just ask him something."
-        await ctx.followup.send(embed=self._embed(f"📞 {ctx.author.mention} called Ben! {how}", GREEN))
+        where = "" if target == mine else f" into {target.mention}"
+        if not people.has_people(target):
+            how = "Nobody's in there yet: if nobody joins within 2 minutes he hangs up."
+        await ctx.followup.send(embed=self._embed(f"📞 {ctx.author.mention} called Ben{where}! {how}", GREEN))
 
-        if isinstance(voice.channel, discord.StageChannel) and not perms.mute_members:
-            await self._tell_missing(ctx, ["mute_members"], channel=voice.channel,
+        if isinstance(target, discord.StageChannel) and not perms.mute_members:
+            await self._tell_missing(ctx, ["mute_members"], channel=target,
                                      what="make himself a speaker (until then someone has to invite him up)")
 
     @discord.slash_command(description="Hang up on Talking Ben", **SERVER_ONLY)
