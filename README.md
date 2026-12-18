@@ -19,10 +19,10 @@ The speech model (~40 MB) downloads by itself the first time.
 | Command | Who | What |
 |---|---|---|
 | `/call [channel]` | everyone | Ben joins your voice channel, or the one you pick (any you could join yourself), unless he's not in the mood |
-| `/hangup` | everyone | Ben leaves (unless he refuses) |
+| `/hangup` | everyone | Ben leaves. Always works for the **Friend of Ben** role; for everyone else it's a gamble (see below) |
 | `/ask question` | everyone, everywhere | Ben answers out loud in the call, or with a sound file if he isn't in one |
 | `/say yes/no/yapping` | everyone, everywhere | Make Ben say that |
-| `/mood [swings]` | everyone, everywhere | See Ben's mood. `swings:False` turns mood swings off (in servers: Manage Server; in DMs: for your own DMs) |
+| `/mood [set] [who_can_set] [swings]` | everyone, everywhere | See Ben's mood. `set:` changes it until his next mood swing (servers: Friends of Ben, or everyone if they allow it with `who_can_set:`). `swings:False` turns mood swings off (servers: Manage Server; DMs: your own) |
 | `/invite` | everyone, everywhere | Links to add Ben to a server or to your own account, plus a "Grant permissions" button when he's missing any |
 | `/settings show` | Manage Server | See everything below |
 | `/settings listening` | Manage Server | Voice on/off. Off = only `/ask` works |
@@ -31,7 +31,7 @@ The speech model (~40 MB) downloads by itself the first time.
 | `/settings answer-delay` | Manage Server | Seconds of silence before he answers (default 0.8) |
 | `/settings answers` | Manage Server | Chances for yes / no / yapping (default 40 / 40 / 20) |
 | `/settings chat` | Manage Server | Text chat answers on/off |
-| `/settings phone` | Manage Server | % chance he ignores a `/call` or refuses a `/hangup` (default 5 / 5). Refusing kicks you from voice if he has **Move Members** |
+| `/settings phone` | Manage Server | % chance he ignores a `/call` (default 5), and % chance `/hangup` works for people without the Friend of Ben role (default 10) |
 | `/settings on-his-own` | Manage Server | % chance every 10 minutes that he calls into a voice channel by himself (default 5, about once every 3 hours) and that he gets bored and hangs up (default 2). 0 = never |
 | `/settings reset` | Manage Server | Back to defaults |
 
@@ -51,16 +51,18 @@ In text chat Ben answers when you @mention him, reply to one of his messages, or
 
 Ben hangs up by himself once nobody has been in his channel for 2 minutes (anyone joining in time keeps him there), and picks the call back up by himself after a restart.
 
+**Hanging up on Ben is a gamble.** Ben makes a **Friend of Ben** role in every server (needs **Manage Roles**); admins hand it out, and friends can always `/hangup`. For anyone else `/hangup` works only 10% of the time (`/settings phone hangups:`; three times that in a good mood, half in a bad one). The rest of the time he either refuses, says "No" and disconnects you, or hangs up and calls right back a few seconds later to say "No" and disconnect you anyway.
+
 **Don't kick Ben out of a call.** If someone disconnects him, he calls right back (ring, pick up), says "No" instead of "Ben" and kicks them out of the call. Already gone, or fled while he said no? Then it's "Argh". He finds out who did it from the audit log, so he needs **View Audit Log** (without it he still comes back, but just goes "Argh"), and **Move Members** to kick. He always comes back, however often you kick him; only `/hangup` (if he lets you) or 2 minutes without anyone in the call make him leave. If he just lost the connection (nobody kicked him), he quietly rejoins instead, waiting a little longer each time if it keeps happening.
 
 **Ben has a mind of his own.** Every 10 minutes each voice channel with people in it has a small chance (`/settings on-his-own`, default 5%; someone alone gets 60% of that, and the longer the call has been going the more he wants in: up to 3x after 4 hours) that he rings in like a normal `/call`, with a line in the channel's chat. He skips the AFK channel, Stage channels, full channels and channels where everyone is deafened, and never calls in while he's already in a call in that server. In a call that's been going for at least 10 minutes he can also get bored and hang up (default 2% every 10 minutes). After any call ends, `/hangup` or his own, he waits 30 minutes before calling in by himself again.
 
 **Ben has moods.** Every 1 to 3 hours his mood can swing, per server and per person for DMs, and he says so in the voice channel's chat and the last text channel he answered in. Moods calm down again after a while (2 to 3 hours on average).
 
-- 😄 **Good**: more "Yes", "Hehehe" and "Hohoho". He's forgiving: far less likely to ignore a `/call` or refuse a `/hangup`, dragging him around doesn't count against you, and after a kick he comes back laughing.
+- 😄 **Good**: more "Yes", "Hehehe" and "Hohoho". He's forgiving: far less likely to ignore a `/call`, three times as likely to let a `/hangup` work, dragging him around doesn't count against you, and after a kick he comes back laughing.
 - 😠 **Bad**: more "No", "Argh" and "Nananana". Long questions (over 80 characters, or 6 seconds of talking) may get you ignored, a "No" or a "Nananana". Ask him 4 to 6 questions in voice within 4 minutes and he says "No" and disconnects you, or throws you into a random other voice channel.
 
-`/mood` shows his mood; `/mood swings:False` turns mood swings off (a server needs Manage Server; in DMs it's your own setting).
+`/mood` shows his mood and `/mood set:` changes it until his next swing: in a server only Friends of Ben can, unless they open it up with `/mood who_can_set:everyone`; in DMs you always can. `/mood swings:False` turns mood swings off (a server needs Manage Server; in DMs it's your own setting).
 
 **Dragging Ben to another channel** is fine if someone is there, or joins within 5 seconds: "Uhh". Leave him alone there for 5 seconds and he walks back to where he was: "Hmm". Do that 3 times in a row (each drag less than a minute after your last), and on the 3rd he goes "Argh" and drags *you* into that empty channel. Come back and he sends you off again ("Argh"), twice. The 3rd time you come back he gives up with a "Hehehe"... but the next thing he answers you is "Nananana". He keeps count per person, and like kicking, he needs **View Audit Log** to know who dragged him (without it he just walks back with a "Hmm").
 

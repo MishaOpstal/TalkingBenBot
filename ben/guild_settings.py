@@ -42,8 +42,11 @@ class GuildSettings:
     chat: bool = True
     # Percent chance Ben doesn't pick up when you /call him.
     ignore_call_chance: int = 5
-    # Percent chance Ben refuses to be hung up on (says "no" and kicks you from the call).
-    refuse_hangup_chance: int = 5
+    # Percent chance /hangup works for people without the Friend of Ben role (friends.py).
+    # Otherwise he refuses (says "no" and kicks you from voice) or fakes it and calls right back.
+    hangup_works_chance: int = 10
+    # The Friend of Ben role Ben made in this server (friends.py)
+    friend_role_id: int | None = None
     # Percent chance, every 10 minutes, that Ben calls into a voice channel with people in it
     # by himself (a bit lower when someone's alone there). 0 = never. See dropin.py.
     drop_in_chance: int = 5
@@ -52,6 +55,9 @@ class GuildSettings:
     hang_up_chance: int = 2
     # Ben's mood changes every few hours (mood.py). Off = always neutral. /mood swings:
     mood_swings: bool = True
+    # Who may change his mood with /mood set: "friends" (Friend of Ben role) or "everyone".
+    # Friends of Ben decide: /mood who_can_set:
+    mood_setters: str = "friends"
 
     def chances_percent(self) -> tuple[float, float, float]:
         total = self.chance_yes + self.chance_no + self.chance_yapping

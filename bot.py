@@ -14,6 +14,7 @@ from ben.call import CallManager
 from ben.commands import BenCommands
 from ben.config import ConfigError, load_config
 from ben.drags import Drags
+from ben.friends import ensure_role
 from ben.dropin import DropIns
 from ben.guild_settings import SettingsStore, UserSettings
 from ben.invite import server_invite_url, user_install_url
@@ -101,7 +102,7 @@ def main() -> int:
     calls.mood_for = moods.mood
     calls.annoyance = moods.annoyance
     calls.voice_hook = moods.voice_question
-    cog = BenCommands(bot, calls, store, sounds, read_chat=config.read_chat, moods=moods)
+    cog = BenCommands(bot, calls, store, sounds, read_chat=config.read_chat, moods=moods, revenge=revenge)
     bot.add_cog(cog)
     drop_ins = DropIns(bot, calls, store)  # Ben calling in by himself now and then
 
@@ -126,6 +127,8 @@ def main() -> int:
                 drop_ins.lengths.update(channel)
         drop_ins.start()
         moods.start()
+        for guild in bot.guilds:  # the Friend of Ben role (friends can always /hangup)
+            await ensure_role(guild, store)
         log.info("Add Ben to a server: %s", server_invite_url(app_id))
         if cog.user_install_enabled:
             log.info("Add Ben to your account (DMs with friends): %s", user_install_url(app_id))
@@ -149,6 +152,10 @@ def main() -> int:
                     log.info("Rejoined call in %s / %s", guild.name, channel.name)
                 except Exception:
                     log.exception("Couldn't rejoin the call in %s", guild.name)
+
+    @bot.event
+    async def on_guild_join(guild: discord.Guild):
+        await ensure_role(guild, store)
 
     @bot.event
     async def on_voice_state_update(member: discord.Member, before, after):

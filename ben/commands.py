@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 from pathlib import Path
@@ -19,6 +20,7 @@ from discord.ext import commands
 from . import people, playback
 from .ben_grammar import guess as meant_for_ben
 from .call import IGNORED, CallManager
+from .friends import ROLE_NAME as FRIEND_ROLE, is_friend
 from .mood import LONG_TEXT
 from .guild_settings import STRICTNESS, WAKE_MODES, GuildSettings, SettingsStore
 from .invite import (CALL_REQUIRED, CHAT_REQUIRED, link_view, missing, missing_permissions_message,
@@ -37,6 +39,7 @@ EVERYWHERE = {
     "contexts": {Ctx.guild, Ctx.bot_dm, Ctx.private_channel},
     "integration_types": {Install.guild_install, Install.user_install},
 }
+FAKE_HANGUP_SHARE = 1 / 3  # of failed /hangups: he fakes it and calls back (the rest: No + kick)
 CHAT_MESSAGE_TYPES = {discord.MessageType.default, discord.MessageType.reply}
 
 GREEN = discord.Colour.green()
@@ -99,7 +102,7 @@ def settings_embed(s: GuildSettings, guild: discord.Guild) -> discord.Embed:
     e.add_field(
         name="📵 Moody phone",
         value=f"Ignores a `/call`: **{s.ignore_call_chance}%** · "
-        f"Refuses a `/hangup`: **{s.refuse_hangup_chance}%**\n`/settings phone`",
+        f"`/hangup` works: **{s.hangup_works_chance}%** (**always** for the {FRIEND_ROLE} role)\n`/settings phone`",
         inline=False,
     )
     drop_in = (f"**{s.drop_in_chance}%** every 10 min ({every_summary(s.drop_in_chance)} while people are in voice)"
@@ -139,6 +142,7 @@ class BenCommands(commands.Cog):
         *,
         read_chat: bool = False,
         moods=None,
+        revenge=None,
     ):
         self.bot = bot
         self.calls = calls
@@ -146,6 +150,8 @@ class BenCommands(commands.Cog):
         self.sounds = sounds
         self.read_chat = read_chat
         self.moods = moods  # mood.Moods, or None for no moods
+        self.revenge = revenge  # revenge.Revenge: calls back after a fake hang-up
+        self._call_backs: set = set()
         # Set at startup from the developer portal settings (bot.py)
         self.user_install_enabled = False
 
@@ -169,6 +175,16 @@ class BenCommands(commands.Cog):
         home = self._home(guild_id)
         can_post = home is not None or in_bot_dm
         self.moods.answered_in(home, user_id, channel_id if can_post else None)
+
+    def _hangup_gamble(self, ctx: discord.ApplicationContext) -> str:
+        """For someone who isn't a Friend of Ben: "works", "refuses" (No + kick) or "fakes"
+        (hangs up, then calls right back angry)."""
+        works = self._settings(ctx.guild_id).hangup_works_chance
+        if self.moods is not None:
+            works = self.moods.hangup_works(self._home(ctx.guild_id), ctx.author.id, works)
+        if random.random() * 100 < works:
+            return "works"
+        return "fakes" if self.revenge is not None and random.random() < FAKE_HANGUP_SHARE else "refuses"
 
     def _moody(self, ctx: discord.ApplicationContext, percent: int) -> float:
         """A moody-phone chance, much smaller when Ben is in a good mood."""
@@ -288,8 +304,10 @@ class BenCommands(commands.Cog):
             return
 
         await ctx.defer()
+        friend = is_friend(ctx.author, self.store)
+        outcome = "works" if friend else self._hangup_gamble(ctx)
         async with lock:
-            if self._rolled(self._moody(ctx, self._settings(ctx.guild_id).refuse_hangup_chance)):
+            if outcome == "refuses":
                 await call.say(self.sounds.pick("no"))
                 text = f"📞 {ctx.author.mention} tried to hang up on Ben. Ben did not like that."
                 voice = ctx.author.voice if isinstance(ctx.author, discord.Member) else None
@@ -302,8 +320,18 @@ class BenCommands(commands.Cog):
                 await ctx.followup.send(embed=self._embed(text, RED))
                 return
 
+            channel = call.current_channel()
             await self.calls.end(ctx.guild_id)
-        await ctx.followup.send(embed=self._embed(f"☎️ {ctx.author.mention} hung up on Ben.", ORANGE))
+
+        if outcome == "fakes" and channel is not None:
+            # he doesn't want to feel left out: he calls right back, angry
+            await ctx.followup.send(embed=self._embed(f"☎️ {ctx.author.mention} hung up on Ben...", ORANGE))
+            task = asyncio.create_task(self.revenge.call_back(ctx.guild, channel, ctx.author.id))
+            self._call_backs.add(task)
+            task.add_done_callback(self._call_backs.discard)
+            return
+        extra = f" (they're a **{FRIEND_ROLE}**)" if friend else " Lucky."
+        await ctx.followup.send(embed=self._embed(f"☎️ {ctx.author.mention} hung up on Ben.{extra}", ORANGE))
 
     # ───────── answers ─────────
     async def _reply_with(self, ctx: discord.ApplicationContext, kind: str, path: Path, question: str | None):
@@ -441,28 +469,64 @@ class BenCommands(commands.Cog):
             await call.say(path)
 
     # ───────── mood ─────────
-    @discord.slash_command(description="See Talking Ben's mood, or turn his mood swings on or off", **EVERYWHERE)
+    @discord.slash_command(description="See or change Talking Ben's mood", **EVERYWHERE)
+    @discord.option("set", str, required=False, choices=["good", "bad", "neutral"],
+                    description="Put Ben in this mood until his next mood swing")
+    @discord.option("who_can_set", str, required=False, choices=["friends", "everyone"],
+                    description=f"Servers: who may use set (only people with the {FRIEND_ROLE} role decide)")
     @discord.option("swings", bool, required=False,
                     description="On: his mood changes every few hours. Off: always neutral. (Servers: Manage Server)")
-    async def mood(self, ctx: discord.ApplicationContext, swings: bool | None = None):
+    async def mood(self, ctx: discord.ApplicationContext, set: str | None = None,
+                   who_can_set: str | None = None, swings: bool | None = None):
         if self.moods is None:
             await ctx.respond("Ben has no moods here.", ephemeral=True)
             return
         home = self._home(ctx.guild_id)
         where = "in this server" if home is not None else "in your DMs with him"
+        friend = home is not None and is_friend(ctx.author, self.store)
+        notes = []
+
         if swings is not None:
             if home is not None and not (isinstance(ctx.author, discord.Member)
                                          and ctx.author.guild_permissions.manage_guild):
-                await ctx.respond("Only people with **Manage Server** can change that here.", ephemeral=True)
+                await ctx.respond("Only people with **Manage Server** can turn mood swings on or off here.",
+                                  ephemeral=True)
                 return
             self.moods.set_swings(home, ctx.author.id, swings)
+
+        if who_can_set is not None:
+            if home is None:
+                notes.append("(`who_can_set` is for servers: in your DMs only you can set his mood anyway.)")
+            elif not friend:
+                await ctx.respond(f"Only people with the **{FRIEND_ROLE}** role decide that.", ephemeral=True)
+                return
+            else:
+                self.store.update(home, mood_setters=who_can_set)
+
         on = self.moods.enabled(("guild", home) if home is not None else ("user", ctx.author.id))
+        if set is not None:
+            setters = self.store.get(home).mood_setters if home is not None else "everyone"
+            if home is not None and setters == "friends" and not friend:
+                await ctx.respond(f"Only people with the **{FRIEND_ROLE}** role can change Ben's mood here.",
+                                  ephemeral=True)
+                return
+            if not on:
+                await ctx.respond(f"Mood swings are off {where}, so Ben stays neutral (`/mood swings:True`).",
+                                  ephemeral=True)
+                return
+            if not await self.moods.set_mood(home, ctx.author.id, set):
+                notes.append(f"Ben already was in a {set} mood.")
+
         current = self.moods.mood(home, ctx.author.id)
         face = {"good": "😄 Ben is in a **good** mood", "bad": "😠 Ben is in a **bad** mood"}.get(
             current, "😐 Ben is in a **normal** mood")
-        text = (f"{face} {where}.\nMood swings {where}: **{'on' if on else 'off'}** "
-                f"(`/mood swings:{'False' if on else 'True'}` to turn them {'off' if on else 'on'}).")
-        await ctx.respond(embed=self._embed(text), ephemeral=True)
+        lines = [f"{face} {where}.",
+                 f"Mood swings {where}: **{'on' if on else 'off'}** "
+                 f"(`/mood swings:{'False' if on else 'True'}` to turn them {'off' if on else 'on'})."]
+        if home is not None:
+            setters = self.store.get(home).mood_setters
+            lines.append(f"`/mood set` here: **{'everyone' if setters == 'everyone' else f'{FRIEND_ROLE} only'}**.")
+        await ctx.respond(embed=self._embed("\n".join(lines + notes)), ephemeral=True)
 
     # ───────── settings ─────────
     async def _show(self, ctx: discord.ApplicationContext, s: GuildSettings, note: str | None = None):
@@ -538,21 +602,22 @@ class BenCommands(commands.Cog):
     @settings_group.command(name="phone", description="How moody Ben is about the phone")
     @discord.option("ignore_calls", int, description="% chance Ben doesn't pick up a /call (default 5)",
                     min_value=0, max_value=100, required=False)
-    @discord.option("refuse_hangups", int,
-                    description="% chance Ben refuses /hangup, says no and kicks you from voice (default 5)",
+    @discord.option("hangups", int,
+                    description=f"% chance /hangup works for people without the {FRIEND_ROLE} role (default 10)",
                     min_value=0, max_value=100, required=False)
     async def settings_phone(self, ctx: discord.ApplicationContext,
-                             ignore_calls: int | None = None, refuse_hangups: int | None = None):
+                             ignore_calls: int | None = None, hangups: int | None = None):
         changes = {}
         if ignore_calls is not None:
             changes["ignore_call_chance"] = ignore_calls
-        if refuse_hangups is not None:
-            changes["refuse_hangup_chance"] = refuse_hangups
+        if hangups is not None:
+            changes["hangup_works_chance"] = hangups
         s = self.store.update(ctx.guild_id, **changes) if changes else self.store.get(ctx.guild_id)
-        note = "✅ Updated."
-        await self._show(ctx, s, note)
-        if s.refuse_hangup_chance and not ctx.guild.me.guild_permissions.move_members:
-            await self._tell_missing(ctx, ["move_members"], what="kick people (without it he only says no)")
+        await self._show(ctx, s, "✅ Updated.")
+        lacking = [p for p in ("move_members", "manage_roles") if not getattr(ctx.guild.me.guild_permissions, p)]
+        if s.hangup_works_chance < 100 and lacking:
+            await self._tell_missing(ctx, lacking, what="kick people who hang up on him, or make the "
+                                     f"{FRIEND_ROLE} role")
 
     @settings_group.command(name="on-his-own", description="How often Ben calls in or hangs up by himself")
     @discord.option("drop_in", int, description="% chance per 10 min he calls into a voice channel (default 5, less if alone). 0 = never", min_value=0, max_value=100, required=False)

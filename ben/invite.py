@@ -30,6 +30,7 @@ NEEDS: dict[str, str] = {
     "mute_members": "make himself a speaker in Stage channels",
     "move_members": "kick people who hang up on him (/settings phone), kick him out of a call or drag him around",
     "view_audit_log": "see who kicked him out of a call or dragged him around",
+    "manage_roles": "make the \"Friend of Ben\" role (friends can always /hangup)",
 }
 
 ALL_PERMISSIONS = discord.Permissions(**dict.fromkeys(NEEDS, True))

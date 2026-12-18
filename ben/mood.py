@@ -11,8 +11,9 @@ calms down again at the next roll, and no mood lasts longer than 6 hours.
   - ask him too many questions in voice (4 to 6 within 4 minutes) and he says "No" and
     disconnects you, or moves you to a random other voice channel
 - good: he laughs more ("Hehehe", "Hohoho") and is far more forgiving: a quarter of the usual
-  chance to ignore a /call or refuse a /hangup, dragging him around doesn't count as a strike,
-  and after a kick he comes back laughing instead of kicking you
+  chance to ignore a /call, three times the chance that a /hangup works, dragging him around
+  doesn't count as a strike, and after a kick he comes back laughing instead of kicking you
+- bad also halves the chance that a /hangup works
 
 When his mood changes he says so in the chat of the voice channel he's in, and in the last
 text channel he answered in (if that was in the last 6 hours). Mood swings can be turned off
@@ -54,7 +55,8 @@ TOO_MANY_QUESTIONS = (4, 6)  # he snaps at a random count in this range per wind
 SEND_AWAY = 0.5  # when he snaps: chance he moves you to a random voice channel instead of disconnecting
 
 # Good mood
-FORGIVING = 0.25  # the moody-phone chances (ignore /call, refuse /hangup) shrink to this share
+FORGIVING = 0.25  # the chance he ignores a /call shrinks to this share
+HANGUP_WORKS = {GOOD: 3.0, BAD: 0.5}  # the chance a /hangup works (non-friends) times this
 
 MESSAGES = {
     GOOD: "😄 Ben is in a good mood. Expect more \"Yes\".",
@@ -144,6 +146,20 @@ class Moods:
             place = self._place(key)
             place.mood, place.since = NEUTRAL, time.monotonic()
 
+    async def set_mood(self, guild_id: int | None, user_id: int, mood: str) -> bool:
+        """Someone (/mood set) puts Ben in this mood until his next roll. Returns False if
+        it already was his mood."""
+        key = key_for(guild_id, user_id)
+        place = self._place(key)
+        if place.mood == mood:
+            return False
+        now = time.monotonic()
+        log.info("Ben's mood for %s set to %s by %s", key, mood, user_id)
+        place.mood, place.since = mood, now
+        place.next_roll = now + self.rng.uniform(*ROLL_EVERY)  # give it a while before the next swing
+        await self.announce(key, mood, by=user_id if key[0] == "guild" else None)
+        return True
+
     def answered_in(self, guild_id: int | None, user_id: int | None, channel_id: int | None) -> None:
         """Ben answered in this text channel: that's where he announces mood changes.
         For DMs pass the DM channel; pass None where he can't post (DMs between friends)."""
@@ -221,8 +237,12 @@ class Moods:
         return self.mood(guild_id, user_id) == GOOD
 
     def moody_chance(self, guild_id: int | None, user_id: int | None, percent: int) -> float:
-        """The moody-phone chance (ignore /call, refuse /hangup), much smaller in a good mood."""
+        """The chance he ignores a /call, much smaller in a good mood."""
         return percent * FORGIVING if self.forgiving(guild_id, user_id) else float(percent)
+
+    def hangup_works(self, guild_id: int | None, user_id: int | None, percent: int) -> float:
+        """The chance a /hangup works for someone who isn't a Friend of Ben, after his mood."""
+        return min(100.0, percent * HANGUP_WORKS.get(self.mood(guild_id, user_id), 1.0))
 
     # ───────── mood swings ─────────
     def start(self) -> None:
@@ -257,8 +277,8 @@ class Moods:
         await self.announce(key, new)
         return new
 
-    async def announce(self, key: Key, mood: str) -> None:
-        text = MESSAGES[mood]
+    async def announce(self, key: Key, mood: str, by: int | None = None) -> None:
+        text = MESSAGES[mood] + (f" (<@{by}> did that.)" if by is not None else "")
         place = self._place(key)
         fresh = place.last_channel is not None and time.monotonic() - place.last_answered < ANNOUNCE_FRESH
         kind, id_ = key

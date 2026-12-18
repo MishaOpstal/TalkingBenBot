@@ -136,7 +136,17 @@ class Revenge:
                 return False
             await asyncio.sleep(0.25)
 
-    async def _come_back(self, guild: discord.Guild, channel, culprit_id: int | None) -> None:
+    async def call_back(self, guild: discord.Guild, channel, culprit_id: int, delay: float = 3.0) -> None:
+        """Someone (not a friend) hung up on Ben: he pretends to go, then calls right back,
+        like after a kick. Called from /hangup."""
+        await asyncio.sleep(delay)
+        try:
+            await self._come_back(guild, channel, culprit_id, what="hung up on Ben")
+        except Exception:
+            log.exception("Ben couldn't call back in %s", guild.name)
+
+    async def _come_back(self, guild: discord.Guild, channel, culprit_id: int | None,
+                         what: str = "kicked Ben out of the call") -> None:
         call = await self._connect(guild, channel.id, why=f"Kicked out by {culprit_id}, coming back",
                                    retry_delays=KICK_RETRY_DELAYS)
         if call is None:
@@ -149,7 +159,7 @@ class Revenge:
             async with call.talking():
                 await playback.play_sequence(call.vc, self.sounds.ring_only())
                 await playback.play(call.vc, self.sounds.find("hohoho") or self.sounds.find("hehehe"))
-            await self._announce(channel, culprit_id, kicked, laughing=True)
+            await self._announce(channel, culprit_id, kicked, laughing=True, what=what)
             return
         async with call.talking():
             await playback.play_sequence(call.vc, self.sounds.ring_only())
@@ -160,7 +170,7 @@ class Revenge:
                     kicked = culprit is not None and await self._kick(culprit)
             if not kicked:
                 await playback.play(call.vc, self.sounds.find("argh") or self.sounds.find("no"))
-        await self._announce(channel, culprit_id, kicked)
+        await self._announce(channel, culprit_id, kicked, what=what)
 
     async def _rejoin_quietly(self, guild: discord.Guild, channel) -> None:
         """Ben lost the connection, nobody kicked him: just get back in."""
@@ -184,12 +194,13 @@ class Revenge:
             return False
 
     @staticmethod
-    async def _announce(channel, culprit_id: int | None, kicked: bool, laughing: bool = False) -> None:
+    async def _announce(channel, culprit_id: int | None, kicked: bool, laughing: bool = False,
+                        what: str = "kicked Ben out of the call") -> None:
         """A line in the voice channel's own chat, if Ben may write there."""
         if not channel.permissions_for(channel.guild.me).send_messages:
             return
         who = f"<@{culprit_id}>" if culprit_id else "Someone"
-        text = f"📞 {who} kicked Ben out of the call. Ben came back. "
+        text = f"📞 {who} {what}. Ben came back. "
         if laughing:
             text += "He's in too good a mood to care. Hohoho."
         else:
